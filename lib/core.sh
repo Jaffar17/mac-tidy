@@ -8,6 +8,10 @@ RUN_WINDOW="12:00-18:00"      # HH:MM-HH:MM, may cross midnight; "" = any time
 RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
 WATCH_EVERY_MIN=5             # how often memory and activity are sampled
 WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
+# macOS counts memory it can swap out as free, so "free %" can read 30%+ while the Mac thrashes. Swap is the real alarm.
+WATCH_SWAP_GB=6               # with memory pressure at warn or worse, this much swap in use...
+WATCH_SWAP_GROWTH_MB=512      # ...and still growing this much between samples starts a low-memory run
+                              # (macOS gives swap back slowly, so a high but flat level alone isn't an emergency)
 WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
 DIGEST_AT="18:05"             # daily summary notification; "" = off
 
@@ -39,6 +43,9 @@ FLAG_REPEAT_H=3               # don't notify about the same thing more often
 PROTECT_PROCESSES='hc|hc-.*|herdr.*|tmux|screen|mosh-server|ssh|ssh:|sshd|ssh-agent|autossh|gpg-agent|colima|limactl|vfkit|krunkit|gvproxy|qemu-system-.*|com\.docker\..*|docker|dockerd|containerd|orbstack|OrbStack Helper|podman|Tailscale|tailscaled|launchd|mac-tidy\.sh|bash|zsh|sh|fish|login'
 PANTSD_IDLE_MIN=30
 PANTSD_IDLE_MIN_WATCH=10
+PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
+PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
+PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
 PANTS_ORPHAN_MAX_H=2
 
 # Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
@@ -57,6 +64,9 @@ COLIMA_MAX_UPTIME_H=24
 COLIMA_MIN_AVAIL_PCT=25
 COLIMA_IGNORE_CONTAINERS="portainer"
 
+# History
+HISTORY_DAYS=90               # run records kept for stats and the report (about 1-2 KB per run)
+
 # Worktrees
 WORKTREE_ROOTS=()
 PR_GRACE_H=24
@@ -71,9 +81,9 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5; do
   case ${!v%%:*} in '' | *[!0-9]* | 0)
-    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number of minutes, using ${v#*:}" >&2
+    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
     printf -v "${v%%:*}" %s "${v#*:}" ;;
   esac
 done
@@ -83,13 +93,11 @@ LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
 LOG="$LOGDIR/mac-tidy.log"
 RUNS="$LOGDIR/runs.jsonl"
 mkdir -p "$STATE" "$LOGDIR"
-# The first version logged to ~/Library/Logs/mac-tidy.log.
-[ -z "${MAC_TIDY_LOGDIR:-}" ] && [ -f "$HOME/Library/Logs/mac-tidy.log" ] && [ ! -f "$LOG" ] && mv "$HOME/Library/Logs/mac-tidy.log" "$LOG"
 
+# Bounded disk use: each log keeps 1 MB plus one older copy; run records keep HISTORY_DAYS (pruned in record_run).
 for f in "$LOG" "$LOGDIR/launchd.log"; do
-  [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 5242880 ] && mv "$f" "$f.1"
+  [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 1048576 ] && mv "$f" "$f.1"
 done
-[ -f "$RUNS" ] && [ "$(stat -f %z "$RUNS")" -gt 10485760 ] && { tail -n 20000 "$RUNS" >"$RUNS.new" && mv "$RUNS.new" "$RUNS"; }
 
 NOW=${MAC_TIDY_NOW:-$(date +%s)} # tests pin the clock
 DRY=0
@@ -100,8 +108,44 @@ FLAGS=()  # "name<TAB>MB<TAB>state<TAB>hint"
 
 log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$([ "$DRY" = 1 ] && echo dry-run || echo "$TRIGGER")" "$*" >>"$LOG"; [ -t 2 ] || [ "${VERBOSE:-0}" = 1 ] && printf '%s\n' "$*" >&2; return 0; }
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
-notify() {
+# Notifications come from a small "mac-tidy" app so that clicking one opens the report. Plain osascript
+# notifications belong to Script Editor, which a click opens instead.
+NOTIFY_DIR="$HOME/Library/Application Support/mac-tidy"
+NOTIFY_APP="$NOTIFY_DIR/mac-tidy.app"
+build_notifier() {
+  [ -d "$NOTIFY_APP" ] && [ "$(cat "$NOTIFY_DIR/repo" 2>/dev/null)" = "$REPO" ] && return 0
+  mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"
+  # Launched with a pending message: show it. Launched by a click on a notification: open the report.
+  cat >"$NOTIFY_DIR/notifier.applescript" <<APPLESCRIPT
+on run
+  set f to "$NOTIFY_DIR/pending"
+  try
+    set msg to read (POSIX file f) as «class utf8»
+  on error
+    set msg to ""
+  end try
+  if msg is "" then
+    do shell script quoted form of "$REPO/mac-tidy.sh" & " report >/dev/null 2>&1 &"
+  else
+    do shell script "rm -f " & quoted form of f
+    display notification (paragraph 2 of msg) with title (paragraph 1 of msg) subtitle "Click for details"
+    delay 1
+  end if
+end run
+APPLESCRIPT
+  osacompile -o "$NOTIFY_APP" "$NOTIFY_DIR/notifier.applescript" >/dev/null 2>&1 || return 1
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.mac-tidy.notifier" "$NOTIFY_APP/Contents/Info.plist" 2>/dev/null ||
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string local.mac-tidy.notifier" "$NOTIFY_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$NOTIFY_APP/Contents/Info.plist" 2>/dev/null
+  codesign --force -s - "$NOTIFY_APP" >/dev/null 2>&1
+  echo "$REPO" >"$NOTIFY_DIR/repo"
+}
+notify() { # notify <title> <message>
   [ "$DRY" = 1 ] && return 0
+  if build_notifier; then
+    printf '%s\n%s\n' "$1" "$(tr '\n' ' ' <<<"$2")" >"$NOTIFY_DIR/pending"
+    open -g -a "$NOTIFY_APP" && return 0
+  fi
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
 act() { # act <category> <MB freed> <description> <command...>: runs it unless dry-run
@@ -132,6 +176,7 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 }
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
+swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
 cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }

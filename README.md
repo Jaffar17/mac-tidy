@@ -13,7 +13,7 @@ Then, for each thing using memory:
 
 | What | Done automatically | Never touched |
 |---|---|---|
-| Idle `pantsd` and detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
+| `pantsd`: idle ones, and the longest idle beyond `PANTSD_MAX` (3) running at once; detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
 | Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
 | Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large (an app with unsaved work asks first, so nothing is lost) | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools...) |
 | Heavy apps and process groups | flagged above `FLAG_APP_MB` / `FLAG_PROC_MB`, with a suggested command; ones you're using only when memory is tight | — |
@@ -25,7 +25,7 @@ Then, for each thing using memory:
 launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front. Takes milliseconds.
-- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), tidy straight away, at any time of day.
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), or swap is over `WATCH_SWAP_GB` (6 GB) and still growing while macOS reports memory pressure, tidy straight away, at any time of day. (macOS counts swappable memory as free, so free % alone can look fine while the Mac thrashes.)
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, including worktrees.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 
@@ -43,7 +43,7 @@ Out of the box it only stops what restarts by itself (build daemons, testcontain
 ./mac-tidy.sh config           # every setting in effect
 ```
 
-Every run appends one JSON record to `~/Library/Logs/mac-tidy/runs.jsonl`; `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item.
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90); `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. Notifications come from a small `mac-tidy` helper app that is built on first use in `~/Library/Application Support/mac-tidy/`; clicking one opens the report.
 
 In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
 

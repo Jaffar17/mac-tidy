@@ -20,6 +20,14 @@ install() {
     launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "unloaded old $label"
     rm -f "$AGENTS/$label.plist"
   done
+  launchctl bootout "$DOMAIN/local.mac-tidy" 2>/dev/null
+  # The first version's logs, now that nothing writes to them.
+  local old new
+  for old in mac-tidy.log mac-tidy.launchd.log; do
+    new="$HOME/Library/Logs/mac-tidy/${old#mac-tidy.}"; [ "$old" = mac-tidy.log ] && new="$HOME/Library/Logs/mac-tidy/mac-tidy.log"
+    [ -f "$HOME/Library/Logs/$old" ] || continue
+    { cat "$HOME/Library/Logs/$old"; cat "$new" 2>/dev/null; } >"$new.tmp" && mv "$new.tmp" "$new" && rm -f "$HOME/Library/Logs/$old"
+  done
   for tpl in "$REPO"/launchd/*.plist; do
     label=$(basename "$tpl" .plist); dst=$AGENTS/$label.plist
     body=$(sed "s|@REPO@|$REPO|g; s|@HOME@|$HOME|g" "$tpl")
