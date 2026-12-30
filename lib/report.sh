@@ -1,0 +1,116 @@
+# shellcheck shell=bash
+# What happened: one JSON record per run in runs.jsonl, and the views built from it.
+
+FREE_BEFORE=0
+
+record_run() {
+  local free_after freed
+  free_after=$(mem_free_pct)
+  printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | sed '/^$/d' >"$TMP/done"
+  printf '%s\n' "${KEPT[@]+"${KEPT[@]}"}" | sed '/^$/d' >"$TMP/kept"
+  printf '%s\n' "${FLAGS[@]+"${FLAGS[@]}"}" | sed '/^$/d' >"$TMP/flags"
+  freed=$(awk -F'\t' '{s+=$3} END{print s+0}' "$TMP/done")
+  FREED_MB=$freed
+  [ "$DRY" = 1 ] && return 0
+  jq -nc --arg ts "$(date -r "$NOW" +%FT%T%z)" --argjson epoch "$NOW" --arg trigger "$TRIGGER" \
+    --argjson fb "${FREE_BEFORE:-0}" --argjson fa "$free_after" --argjson freed "$freed" \
+    --rawfile d "$TMP/done" --rawfile k "$TMP/kept" --rawfile f "$TMP/flags" '
+    def lines: split("\n") | map(select(length > 0));
+    {ts: $ts, epoch: $epoch, trigger: $trigger, free_before: $fb, free_after: $fa, freed_mb: $freed,
+     done: ($d | lines | map(split("\t") | {cat: .[0], what: .[1], mb: ((.[2] // "0") | tonumber? // 0)})),
+     kept: ($k | lines),
+     flagged: ($f | lines | map(split("\t") | {name: .[0], mb: ((.[1] // "0") | tonumber? // 0), state: .[2], hint: (.[3] // "")}))}' >>"$RUNS"
+}
+
+summary() { # prints the run and sends at most one notification
+  local title=$1 d k f n new="" name mbs state last
+  while IFS=$'\t' read -r _ d _; do echo "  done:    $d"; done <"$TMP/done"
+  while IFS= read -r k; do echo "  kept:    $k"; done <"$TMP/kept"
+  while IFS=$'\t' read -r name mbs state _; do echo "  flagged: $name ${mbs} MB ($state)"; done <"$TMP/flags"
+  n=$(wc -l <"$TMP/done" | tr -d ' ')
+  log "$title: $n actions, ~${FREED_MB} MB freed, $(wc -l <"$TMP/flags" | tr -d ' ') flagged. Free memory now $(mem_free_pct)%."
+  [ "$DRY" = 1 ] && return 0
+  # Flags notify once per FLAG_REPEAT_H each.
+  touch "$STATE/flag-notified.tsv"
+  while IFS=$'\t' read -r name mbs state _; do
+    last=$(awk -F'\t' -v n="$name" '$1==n{print $2}' "$STATE/flag-notified.tsv")
+    if [ -z "$last" ] || [ $((NOW - last)) -ge $((FLAG_REPEAT_H * 3600)) ]; then
+      new+="${new:+, }$name $(awk -v m="$mbs" 'BEGIN{printf (m>=1024 ? "%.1f GB" : "%d MB"), (m>=1024 ? m/1024 : m)}') ($state)"
+      { awk -F'\t' -v n="$name" '$1!=n' "$STATE/flag-notified.tsv"; printf '%s\t%s\n' "$name" "$NOW"; } >"$STATE/flag-notified.tsv.new"
+      mv "$STATE/flag-notified.tsv.new" "$STATE/flag-notified.tsv"
+    fi
+  done <"$TMP/flags"
+  if [ "$n" -gt 0 ] && [ -n "$new" ]; then notify "$title: freed ~${FREED_MB} MB" "Needs you: $new"
+  elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
+  elif [ -n "$new" ]; then notify "$title: needs you" "$new"; fi
+  return 0
+}
+
+since_epoch() { # today | <days>
+  case ${1:-today} in
+    today) date -j -f '%F %T' "$(date -r "$NOW" +%F) 00:00:00" +%s ;;
+    *) echo $((NOW - ${1} * 86400)) ;;
+  esac
+}
+
+stats() {
+  local span=${1:-today} since json
+  since=$(since_epoch "$span")
+  json=$( [ -f "$RUNS" ] && jq -s --argjson s "$since" '[.[] | select(.epoch >= $s)]' "$RUNS" || echo '[]')
+  [ "${2:-}" = --json ] && { echo "$json"; return; }
+  echo "mac-tidy, $([ "$span" = today ] && echo today || echo "last $span days")"
+  jq -r '
+    def gb: if . >= 1024 then "\(. / 1024 * 10 | floor / 10) GB" else "\(.) MB" end;
+    def cnt(c): [.[].done[] | select(.cat == c)] | length;
+    def sum(c): [.[].done[] | select(.cat == c) | .mb] | add // 0;
+    if length == 0 then "  no runs yet" else
+    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory")] | length) low memory, \([.[] | select(.trigger=="manual")] | length) manual)",
+    "  memory freed       \([.[].freed_mb] | add | gb)",
+    "  processes stopped  \(cnt("pantsd") + cnt("process")) (\(sum("pantsd") + sum("process") | gb))",
+    "  apps quit          \(cnt("app")) (\(sum("app") | gb))",
+    "  containers stopped \(cnt("container")) (\(sum("container") | gb)); \([.[].done[] | select(.cat=="testcontainers") | .what | capture("remove (?<n>[0-9]+)").n | tonumber] | add // 0) stale testcontainers removed",
+    "  Colima restarts    \([.[].done[] | select(.cat=="colima" and (.what | startswith("stop")))] | length)",
+    "  worktrees removed  \(cnt("worktree")) (\(cnt("branch")) merged branches deleted)",
+    "  last run           \(last | .ts[0:16] | sub("T"; " ")) \(last.trigger), freed \(last.freed_mb | gb)",
+    (if (last.flagged | length) > 0 then "\nneeds you (from the last run)", (last.flagged[] | "  \(.name)  \(.mb | gb)  \(.state)\n      \(.hint)") else empty end),
+    (if ([last.kept[] | select(test("Colima"))] | length) > 0 then "\nColima: " + ([last.kept[] | select(test("Colima"))][0]) else empty end)
+    end' <<<"$json"
+  echo
+  echo "now"
+  echo "  free memory        $(mem_free_pct)%, pressure $(mem_pressure), swap $(sysctl -n vm.swapusage | awk '{print $6}') used"
+  snapshot_procs 0
+  echo "  biggest apps       $(awk -F'\t' -v me="$ME" '$7==me {s[$10]+=$4} END{for (g in s) printf "%d\t%s\n", s[g]/1024, g}' "$TMP/procs" | sort -rn | head -5 | awk -F'\t' '{printf "%s%s %s", (NR>1?", ":""), $2, ($1>=1024 ? sprintf("%.1f GB", $1/1024) : $1" MB")}')"
+  discover_runtimes 2>/dev/null | while IFS=$'\t' read -r name SOCK; do
+    echo "  $name: $(dk ps -q 2>/dev/null | wc -l | tr -d ' ') containers running"
+  done
+  echo "  schedule           $(describe_schedule)"
+  launchctl print "gui/$(id -u)/local.mac-tidy" >/dev/null 2>&1 && echo "  agent              loaded" || echo "  agent              NOT loaded (run ./install.sh)"
+}
+
+show_log() {
+  if [ "${1:-}" = -f ]; then tail -f "$LOG"; return; fi
+  [ -f "$RUNS" ] || { echo "no runs yet"; return; }
+  tail -n "${1:-10}" "$RUNS" | jq -r '
+    "\(.ts[0:16] | sub("T"; " "))  \(.trigger)  freed \(.freed_mb) MB  free \(.free_before)% -> \(.free_after)%",
+    (.done[] | "    done     \(.what)"), (.flagged[] | "    flagged  \(.name) \(.mb) MB (\(.state)): \(.hint)"), (.kept[] | "    kept     \(.)"), ""'
+}
+
+digest() {
+  local since msg
+  since=$(since_epoch today)
+  msg=$(jq -s -r --argjson s "$since" '[.[] | select(.epoch >= $s)] |
+    "\([.[].freed_mb] | add // 0) MB freed in \(length) runs · \([.[].done[] | select(.cat=="pantsd" or .cat=="process")] | length) processes, \([.[].done[] | select(.cat=="app")] | length) apps, \([.[].done[] | select(.cat=="container")] | length) containers stopped · \([.[].done[] | select(.cat=="worktree")] | length) worktrees removed" +
+    (if length > 0 and (last.flagged | length) > 0 then " · \(last.flagged | length) need you" else "" end)' "$RUNS" 2>/dev/null)
+  [ -n "$msg" ] && notify "mac-tidy today" "$msg"
+  date -r "$NOW" +%F >"$STATE/last-digest"
+}
+
+report() { # writes an HTML dashboard of the last 30 days and opens it
+  local out="$LOGDIR/report.html" data
+  data="$TMP/report-data.json"
+  { [ -f "$RUNS" ] && jq -s --argjson s $((NOW - 30 * 86400)) '[.[] | select(.epoch >= $s)]' "$RUNS" || echo '[]'; } |
+    sed 's#<#\\u003c#g' >"$data"
+  awk -v f="$data" '/__DATA__/ {while ((getline l < f) > 0) print l; next} {print}' "$REPO/report/template.html" >"$out"
+  echo "$out"
+  [ "${1:-}" = --no-open ] || open "$out"
+}

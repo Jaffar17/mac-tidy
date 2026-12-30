@@ -1,0 +1,173 @@
+# shellcheck shell=bash
+# Settings, logging, locking and the process snapshot shared by every step.
+
+# ---------- Defaults (mac-tidy.conf overrides any of them) ----------
+# Schedule. launchd wakes mac-tidy every minute; these decide what it does.
+RUN_EVERY_MIN=60              # full run cadence inside the window
+RUN_WINDOW="12:00-18:00"      # HH:MM-HH:MM, may cross midnight; "" = any time
+RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
+WATCH_EVERY_MIN=5             # how often memory and activity are sampled
+WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
+WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
+DIGEST_AT="18:05"             # daily summary notification; "" = off
+
+# Steps
+STEP_PROCESSES=1
+STEP_CONTAINERS=1
+STEP_WORKTREES=1
+
+# Activity: what counts as "you are using it"
+ACTIVE_WINDOW_MIN=30          # an app focused this recently is active
+IDLE_CPU_PCT=1                # average CPU below this between samples = idle
+
+# Processes and apps
+BG_CLEAN_MIN_MB=300           # background process size worth stopping
+BG_IDLE_MIN=60                # idle this long before a background process is stopped
+# Build daemons that detach and restart on demand (matched on the program or, for java/python/node, its main module).
+# Not language servers or dev servers: those belong to a live editor or terminal.
+DEV_DAEMONS='GradleDaemon|GradleWorkerMain|KotlinCompileDaemon|kotlin-daemon|dmypy|nx-daemon|bazel|buck2d|sccache'
+BG_ORPHAN_ACTION=flag         # flag | stop: other detached processes (nohup jobs, servers) are only flagged by default
+APP_AUTO_QUIT=0               # 1 = quit idle apps (like ⌘Q; apps with unsaved work ask first)
+APP_QUIT_IDLE_H=4             # not used for this long
+APP_QUIT_MIN_MB=500
+APP_NEVER_QUIT='Finder|Terminal|iTerm2|Ghostty|WezTerm|Alacritty|kitty|Warp|Herdr|Claude|Google Chrome|Safari|Firefox|Arc|Brave Browser|Microsoft Edge|Slack|Visual Studio Code|Code|Cursor|Windsurf|Zed|Xcode|PyCharm|GoLand|WebStorm|IntelliJ IDEA|DataGrip|Rider|CLion|Android Studio|zoom.us|Microsoft Teams|Docker|Docker Desktop|OrbStack|Rancher Desktop|Podman Desktop|1Password|Mail|Calendar|Messages|Notes|System Settings|Tailscale|Tunnelblick|Viscosity|WireGuard|GlobalProtect|Cisco Secure Client|NordVPN|ExpressVPN|Proton VPN|Little Snitch|LuLu|UTM|Parallels Desktop|VMware Fusion|VirtualBox|Simulator|LM Studio|Ollama|OBS|Postman|Insomnia|Bruno|TablePlus|DBeaver|Sequel Ace|Beekeeper Studio|Sublime Text|Nova|BBEdit|Obsidian|Spotify|Music|Podcasts|QuickTime Player|Screen Sharing|Microsoft Remote Desktop|Windows App|Figma|Keynote|Pages|Numbers|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Microsoft Outlook|Discord|WhatsApp|Telegram|Signal|Linear|Notion'
+FLAG_APP_MB=2048              # flag an app (all its processes) above this
+FLAG_PROC_MB=1024             # flag a single process above this
+FLAG_ACTIVE_FREE_PCT=30       # flag apps you're using only when free memory is at or below this
+FLAG_REPEAT_H=3               # don't notify about the same thing more often
+# Program names (basename) never stopped, whatever their size.
+PROTECT_PROCESSES='hc|hc-.*|herdr.*|tmux|screen|mosh-server|ssh|ssh:|sshd|ssh-agent|autossh|gpg-agent|colima|limactl|vfkit|krunkit|gvproxy|qemu-system-.*|com\.docker\..*|docker|dockerd|containerd|orbstack|OrbStack Helper|podman|Tailscale|tailscaled|launchd|mac-tidy\.sh|bash|zsh|sh|fish|login'
+PANTSD_IDLE_MIN=30
+PANTSD_IDLE_MIN_WATCH=10
+PANTS_ORPHAN_MAX_H=2
+
+# Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
+CONTAINER_ACTION=flag         # flag | stop
+CONTAINER_IDLE_MIN=120        # idle this long before a container is stopped
+CONTAINER_IDLE_CPU_PCT=0.5
+PROTECT_CONTAINERS='portainer'  # name regex; labels mac-tidy.keep=true and devcontainer.local_folder also protect
+PROTECT_RESTART_ALWAYS=1      # keep containers whose restart policy is always/unless-stopped
+TESTCONTAINER_EXITED_H=24
+TESTCONTAINER_RUNNING_H=6
+DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
+RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
+COLIMA_CPU=""                 # set both to enforce a Colima cap
+COLIMA_MEMORY=""              # GiB
+COLIMA_MAX_UPTIME_H=24
+COLIMA_MIN_AVAIL_PCT=25
+COLIMA_IGNORE_CONTAINERS="portainer"
+
+# Worktrees
+WORKTREE_ROOTS=()
+PR_GRACE_H=24
+REVIEW_WORKTREE_MAX_DAYS=2
+DISPOSABLE_IGNORED="node_modules .pants.d dist build .venv venv __pycache__ .mypy_cache .pytest_cache .ruff_cache .jest-cache .nuxt .output .turbo coverage .terraform .terragrunt-cache Pods .gradle target .DS_Store .terraform.lock.hcl .claude/settings.local.json"
+
+CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
+# shellcheck source=/dev/null
+[ -f "$CONF" ] && . "$CONF"
+# Names from the first version.
+[ -n "${GUARD_FREE_PCT:-}" ] && WATCH_FREE_PCT=$GUARD_FREE_PCT
+[ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
+[ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
+
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5; do
+  case ${!v%%:*} in '' | *[!0-9]* | 0)
+    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number of minutes, using ${v#*:}" >&2
+    printf -v "${v%%:*}" %s "${v#*:}" ;;
+  esac
+done
+
+STATE=${MAC_TIDY_STATE:-$HOME/.local/state/mac-tidy}
+LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
+LOG="$LOGDIR/mac-tidy.log"
+RUNS="$LOGDIR/runs.jsonl"
+mkdir -p "$STATE" "$LOGDIR"
+# The first version logged to ~/Library/Logs/mac-tidy.log.
+[ -z "${MAC_TIDY_LOGDIR:-}" ] && [ -f "$HOME/Library/Logs/mac-tidy.log" ] && [ ! -f "$LOG" ] && mv "$HOME/Library/Logs/mac-tidy.log" "$LOG"
+
+for f in "$LOG" "$LOGDIR/launchd.log"; do
+  [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 5242880 ] && mv "$f" "$f.1"
+done
+[ -f "$RUNS" ] && [ "$(stat -f %z "$RUNS")" -gt 10485760 ] && { tail -n 20000 "$RUNS" >"$RUNS.new" && mv "$RUNS.new" "$RUNS"; }
+
+NOW=${MAC_TIDY_NOW:-$(date +%s)} # tests pin the clock
+DRY=0
+TRIGGER=manual
+DONE=()   # "category<TAB>description<TAB>MB"
+KEPT=()   # reasons something was left alone
+FLAGS=()  # "name<TAB>MB<TAB>state<TAB>hint"
+
+log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$([ "$DRY" = 1 ] && echo dry-run || echo "$TRIGGER")" "$*" >>"$LOG"; [ -t 2 ] || [ "${VERBOSE:-0}" = 1 ] && printf '%s\n' "$*" >&2; return 0; }
+with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+notify() {
+  [ "$DRY" = 1 ] && return 0
+  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
+}
+act() { # act <category> <MB freed> <description> <command...>: runs it unless dry-run
+  local cat=$1 mb=$2 what=$3; shift 3
+  if [ "$DRY" = 1 ]; then log "would: $what"; DONE+=("$cat"$'\t'"would $what"$'\t'"$mb"); return 0; fi
+  if "$@" >>"$LOG" 2>&1; then log "did: $what"; DONE+=("$cat"$'\t'"$what"$'\t'"$mb"); return 0; fi
+  log "failed: $what"; KEPT+=("failed: $what"); return 1
+}
+keep() { KEPT+=("$*"); }
+flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"); }
+kill_gently() { # kill_gently <pid> [command it must still be running]
+  local pid=$1 want=${2:-} i now
+  if [ -n "$want" ]; then
+    now=$(ps -o command= -p "$pid" 2>/dev/null)
+    [ -n "$now" ] || return 0
+    [ "${now:0:${#want}}" = "$want" ] || { echo "pid $pid is now a different program; left alone"; return 1; }
+  fi
+  kill -TERM "$pid" 2>/dev/null || return 0
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  kill -KILL "$pid" 2>/dev/null; return 0
+}
+etime_s() { # [[dd-]hh:]mm:ss -> seconds
+  local t=$1 d=0 h=0 m s a b c
+  case $t in *-*) d=${t%%-*}; t=${t#*-} ;; esac
+  IFS=: read -r a b c <<<"$t"
+  if [ -n "${c:-}" ]; then h=$a; m=$b; s=$c; else m=$a; s=$b; fi
+  echo $((10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s))
+}
+mem_free_pct() { sysctl -n kern.memorystatus_level; }
+mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
+mb() { echo $(($1 / 1024)); } # KB -> MB
+
+cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }
+take_lock() { # take_lock: non-zero when another run holds it
+  if [ -d "$STATE/run.lock" ]; then
+    local holder; holder=$(cat "$STATE/run.lock/pid" 2>/dev/null)
+    [ "$holder" = $$ ] && return 0
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
+    rm -rf "$STATE/run.lock"
+  fi
+  mkdir "$STATE/run.lock" 2>/dev/null || return 1
+  echo $$ >"$STATE/run.lock/pid"
+}
+
+# Every process: pid ppid etime memKB cwd command uid tty cpu_s group is_app, tab-separated.
+# memKB is the larger of RSS and top's footprint.
+# group = the .app it belongs to, else the program name.
+snapshot_procs() {
+  local with_cwd=${1:-1}
+  ps -axo pid=,ppid=,etime=,rss=,uid=,tty=,time=,command= | awk '
+    function cpu(t,  a,n){n=split(t,a,":"); return n==3 ? a[1]*3600+a[2]*60+a[3] : a[1]*60+a[2]}
+    {pid=$1; ppid=$2; et=$3; rss=$4; u=$5; tty=$6; t=$7; $1=$2=$3=$4=$5=$6=$7=""; sub(/^ +/,""); c=$0
+     exe=c; i=index(exe, " -"); if (i) exe=substr(exe, 1, i-1)   # the program path, without its arguments
+     g=""; app=0; if (match(exe, /\/[^\/]+\.app\//)) {g=substr(exe, RSTART+1, RLENGTH-6); app=1}
+     if (g=="") {split(c, w, " "); g=w[1]; sub(/.*\//, "", g)}
+     print pid"\t"ppid"\t"et"\t"rss"\t"c"\t"u"\t"tty"\t"cpu(t)"\t"g"\t"app}' >"$TMP/ps"
+  # Real footprint, compressed pages included; RSS misses memory macOS has compressed.
+  top -l 1 -stats pid,mem 2>/dev/null | awk '
+    $1=="PID" {on=1; next}
+    on && $1 ~ /^[0-9]+$/ {v=$2; sub(/[+-]$/,"",v); u=substr(v, length(v)); n=substr(v, 1, length(v)-1)+0
+      k=(u=="G") ? n*1048576 : (u=="M") ? n*1024 : (u=="K") ? n : (u=="B") ? n/1024 : v/1024
+      printf "%s\t%d\n", $1, k}' >"$TMP/footprint"
+  : >"$TMP/cwd"
+  [ "$with_cwd" = 1 ] && with_timeout 60 lsof -nP -a -d cwd -Fpn 2>/dev/null | awk '/^p/{p=substr($0,2)} /^n/{print p"\t"substr($0,2)}' >"$TMP/cwd"
+  awk -F'\t' 'FILENAME==ARGV[1]{fp[$1]=$2; next} FILENAME==ARGV[2]{c[$1]=$2; next} {m=$4; if (($1 in fp) && fp[$1]>m) m=fp[$1]; print $1"\t"$2"\t"$3"\t"m"\t"(($1 in c)?c[$1]:"")"\t"$5"\t"$6"\t"$7"\t"$8"\t"$9"\t"$10}' "$TMP/footprint" "$TMP/cwd" "$TMP/ps" >"$TMP/procs"
+  launchctl list 2>/dev/null | awk 'NR>1 && $1 ~ /^[0-9]+$/ {print $1}' >"$TMP/launchd-pids"
+  # Processes macOS registers as apps (Dock apps, menu-bar apps, agents); never "background" for us.
+  lsappinfo list 2>/dev/null | sed -n 's/.* pid = \([0-9][0-9]*\).*/\1/p' >"$TMP/app-pids"
+}

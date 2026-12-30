@@ -1,0 +1,69 @@
+#!/bin/bash
+# Idle detection and which processes get stopped, on fixture data: bash tests/activity_test.sh
+set -u
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+printf 'STEP_CONTAINERS=0\nBG_IDLE_MIN=60\nBG_CLEAN_MIN_MB=300\n' >"$W/conf"
+export MAC_TIDY_STATE=$W/state MAC_TIDY_LOGDIR=$W/logs MAC_TIDY_CONF=$W/conf
+# shellcheck source=/dev/null
+for f in core activity schedule processes containers; do . "$REPO/lib/$f.sh"; done
+TMP=$W/tmp; mkdir -p "$TMP"; ME=501; DRY=1
+fail=0
+ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+T0=1800000000
+# pid ppid etime memKB cwd command uid tty cpu_s group is_app
+procs() { # procs <elapsed for all> <cpu of 100> <cpu of 200>
+  {
+    printf '100\t1\t%s\t512000\t\t/opt/x/bin/java -Xmx1g org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.5\t501\t??\t%s\tjava\t0\n' "$1" "$2"
+    printf '200\t1\t%s\t512000\t\t/usr/local/bin/python3 backfill.py --all\t501\t??\t%s\tpython3\t0\n' "$1" "$3"
+    printf '300\t1\t%s\t512000\t\t/usr/local/bin/herdr-core --hc-launchd\t501\t??\t0\therdr-core\t0\n' "$1"
+    printf '400\t999\t%s\t512000\t\t/usr/local/bin/rust-analyzer\t501\t??\t0\trust-analyzer\t0\n' "$1"
+    printf '500\t1\t%s\t512000\t\tssh: /Users/x/.colima/_lima/colima/ssh.sock [mux]\t501\t??\t0\tssh:\t0\n' "$1"
+    printf '600\t1\t%s\t512000\t\t/usr/local/bin/node server.js\t501\tttys001\t0\tnode\t0\n' "$1"
+    printf '700\t1\t%s\t512000\t\t/usr/local/bin/node build.js --target bazel\t501\t??\t0\tnode\t0\n' "$1"
+    printf '710\t1\t%s\t512000\t\t/usr/bin/python3 sync.py --out /tmp/sccache\t501\t??\t0\tpython3\t0\n' "$1"
+    printf '720\t1\t%s\t512000\t\t/usr/bin/python3 tool.py dmypy.json\t501\t??\t0\tpython3\t0\n' "$1"
+    printf '730\t1\t%s\t512000\t\t/usr/bin/python3 -m mypy.dmypy daemon\t501\t??\t0\tpython3\t0\n' "$1"
+  } >"$TMP/procs"
+}
+: >"$TMP/launchd-pids"; : >"$TMP/app-pids"
+
+# Two samples 5 min apart, both near-idle: idle since the first.
+NOW=$T0; procs 01:00:00 10 10; sample_all
+NOW=$((T0 + 300)); procs 01:05:00 10.5 10.5; sample_all
+ok "first sighting of an old process is unknown, then idle from the first sample" '[ "$(idle_s 100)" = 300 ]'
+# A run in the same minute must not reset the clocks.
+sample_all
+ok "a second sample in the same minute keeps the idle clock" '[ "$(idle_s 100)" = 300 ]'
+# Busy process resets.
+NOW=$((T0 + 600)); procs 01:10:00 11 40; sample_all
+ok "a busy process is not idle" '[ "$(idle_s 200)" = 0 ]'
+ok "an idle process keeps counting" '[ "$(idle_s 100)" = 600 ]'
+# Sleep for 2 hours: the gap doesn't count as idle time.
+NOW=$((T0 + 600 + 7200 + 300)); procs 03:15:00 11 40; sample_all
+ok "sleep is not idle time" '[ "$(idle_s 100)" = 900 ]'
+# pid reused by a new program: start time differs, so not the same process.
+NOW=$((NOW + 300)); procs 00:02:00 0 0; sample_all
+ok "a reused pid starts fresh" '[ "$(idle_s 100)" = 0 ]'
+
+# Which detached processes are candidates, and how.
+NOW=$T0; procs 05:00:00 1 1; tidy_background 1 >/dev/null
+ok "build daemon (Gradle under java) is a stop candidate" 'grep -q "^100|.*|daemon|" "$TMP/bg"'
+ok "nohup job is only flagged" 'grep -q "^200|.*|orphan|" "$TMP/bg"'
+ok "herdr-core is protected" '! grep -q "^300|" "$TMP/bg"'
+ok "a language server with a live parent is left alone" '! grep -q "^400|" "$TMP/bg"'
+ok "the ssh mux is protected" '! grep -q "^500|" "$TMP/bg"'
+ok "something in a terminal is left alone" '! grep -q "^600|" "$TMP/bg"'
+ok "a daemon name in a node job's arguments doesn't make it a daemon" 'grep -q "^700|.*|orphan|" "$TMP/bg"'
+ok "a daemon name in an output path doesn't make it a daemon" 'grep -q "^710|.*|orphan|" "$TMP/bg"'
+ok "a daemon name in a file argument doesn't make it a daemon" 'grep -q "^720|.*|orphan|" "$TMP/bg"'
+ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
+
+# Colima counts host-side Docker work as busy, typed with or without a path.
+busy_re='^([^ ]*\/)?(docker|com\.docker\.cli|docker-buildx|docker-compose|nerdctl|pytest|native_client|go)( |$)'
+for c in "docker pull postgres:16" "/opt/homebrew/bin/docker build ." "go test ./..." "docker-compose up"; do
+  ok "busy: $c" '[ "$(printf "%s\n" "$c" | awk -v r="$busy_re" "\$0 ~ r" )" = "$c" ]'
+done
+ok "not busy: godoc" '[ -z "$(echo "godoc -http" | awk -v r="$busy_re" "\$0 ~ r")" ]'
+grep -qF "$busy_re" "$REPO/lib/containers.sh" || { echo "FAIL busy pattern in containers.sh differs from the test"; fail=1; }
+exit $fail
