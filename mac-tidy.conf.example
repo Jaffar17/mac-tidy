@@ -1,0 +1,9 @@
+# mac-tidy settings, sourced by mac-tidy.sh. Copy to mac-tidy.conf (not committed).
+# Every setting and its default is at the top of mac-tidy.sh.
+
+# Folders whose git repos' worktrees may be removed once their PR is merged or closed.
+WORKTREE_ROOTS=("$HOME/code")
+
+COLIMA_CPU=4
+COLIMA_MEMORY=6          # GiB
+GUARD_FREE_PCT=20        # guard acts at or below this much free memory

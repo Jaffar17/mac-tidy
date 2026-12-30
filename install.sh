@@ -1,0 +1,61 @@
+#!/bin/bash
+# Installs mac-tidy on this Mac.
+#   ./install.sh            load the launchd agents and link the Claude Code skill (safe to re-run)
+#   ./install.sh uninstall  unload the agents and unlink the skill
+#   ./install.sh status     show what is installed
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")" && pwd)
+AGENTS=$HOME/Library/LaunchAgents
+SKILL=$HOME/.claude/skills/mac-tidy
+DOMAIN=gui/$(id -u)
+
+install() {
+  [ -f "$REPO/mac-tidy.conf" ] || { cp "$REPO/mac-tidy.conf.example" "$REPO/mac-tidy.conf"; echo "wrote mac-tidy.conf from the example: set WORKTREE_ROOTS"; }
+  mkdir -p "$AGENTS" "$(dirname "$SKILL")"
+  local tpl label dst body
+  for tpl in "$REPO"/launchd/*.plist; do
+    label=$(basename "$tpl" .plist); dst=$AGENTS/$label.plist
+    body=$(sed "s|@REPO@|$REPO|g; s|@HOME@|$HOME|g" "$tpl")
+    if [ "$body" != "$(cat "$dst" 2>/dev/null)" ]; then
+      printf '%s\n' "$body" >"$dst"
+      launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+      echo "wrote ${dst#"$HOME"/}"
+    fi
+    launchctl print "$DOMAIN/$label" >/dev/null 2>&1 && continue
+    { launchctl bootstrap "$DOMAIN" "$dst" 2>/dev/null || { sleep 1; launchctl bootstrap "$DOMAIN" "$dst"; }; } &&
+      echo "loaded $label" || echo "could not load $label; run ./install.sh again" >&2
+  done
+  if [ "$(readlink "$SKILL" 2>/dev/null)" != "$REPO/skill" ]; then
+    [ -e "$SKILL" ] || [ -L "$SKILL" ] && { echo "error: $SKILL exists and is not this repo's skill; move it first" >&2; exit 1; }
+    ln -s "$REPO/skill" "$SKILL"; echo "linked ${SKILL#"$HOME"/}"
+  fi
+}
+
+uninstall() {
+  local tpl label
+  for tpl in "$REPO"/launchd/*.plist; do
+    label=$(basename "$tpl" .plist)
+    launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "unloaded $label" || true
+    rm -f "$AGENTS/$label.plist"
+  done
+  [ "$(readlink "$SKILL" 2>/dev/null)" = "$REPO/skill" ] && rm "$SKILL" && echo "unlinked ${SKILL#"$HOME"/}"
+  return 0
+}
+
+status() {
+  local tpl label
+  for tpl in "$REPO"/launchd/*.plist; do
+    label=$(basename "$tpl" .plist)
+    launchctl print "$DOMAIN/$label" >/dev/null 2>&1 && echo "loaded      $label" || echo "not loaded  $label"
+  done
+  [ "$(readlink "$SKILL" 2>/dev/null)" = "$REPO/skill" ] && echo "linked      skill" || echo "not linked  skill"
+  [ -f "$REPO/mac-tidy.conf" ] && echo "config      mac-tidy.conf" || echo "config      missing (defaults)"
+}
+
+case "${1:-install}" in
+  install) install ;;
+  uninstall) uninstall ;;
+  status) status ;;
+  *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
