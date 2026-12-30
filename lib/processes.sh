@@ -148,11 +148,25 @@ tidy_apps() {
 # ---------- Flags ----------
 # Anything big that wasn't cleaned: apps and program groups over FLAG_APP_MB, or one process over FLAG_PROC_MB.
 flag_heavy() {
-  local free grp kb n big idlen state ago hint
-  free=$(mem_free_pct)
-  awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
+  local tight=0 grp kb n big idlen state ago hint
+  flag_zone && tight=1
+  awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" && $10 !~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
     END{for (g in s) print g"\t"s[g]"\t"n[g]"\t"m[g]"\t"(g in a)}' "$TMP/procs" |
     awk -F'\t' -v ga=$((FLAG_APP_MB * 1024)) -v gp=$((FLAG_PROC_MB * 1024)) '$2>=ga || $4>=gp' | sort -t$'\t' -k2,2nr >"$TMP/heavy"
+  # Memory held outside your apps: VMs and system services, mentioned only in the warning zone.
+  if [ "$tight" = 1 ]; then
+    awk -F'\t' -v me="$ME" -v gp=$((FLAG_PROC_MB * 1024)) '
+      $10=="com.apple.Virtualization.VirtualMachine" {vm+=$4; next}
+      $10 ~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {sp+=$4; next}
+      END {if (vm>=gp) print "vm\tvirtual machines\t"vm; if (sp>=gp) print "spotlight\tSpotlight indexing\t"sp}' "$TMP/procs" >"$TMP/heavy-sys"
+    while IFS=$'\t' read -r kind grp kb; do
+      case $kind in
+        vm) hint="Colima/Docker VMs: stop the ones you're not using (e.g. colima stop); a lower COLIMA_MEMORY keeps it smaller" ;;
+        spotlight) hint="exclude code folders in System Settings > Spotlight > Search Privacy" ;;
+      esac
+      flag "$grp" "$(mb "$kb")" "outside your apps" "$hint"
+    done <"$TMP/heavy-sys"
+  fi
   gui_apps | cut -f1 >"$TMP/gui-names"
   while IFS=$'\t' read -r grp kb n big isapp; do
     # Only real GUI apps have a "last used" time; a bundled CLI (Claude Code ships as claude.app) is judged per process.
@@ -171,8 +185,9 @@ flag_heavy() {
       elif [ "$idlen" -gt 0 ]; then hint="close the idle ones in their terminals"
       else hint="in use"; fi
     fi
-    # Don't nag about what you're using unless memory is actually getting tight.
-    if [ "$state" = "in use" ] && [ "$free" -gt "$FLAG_ACTIVE_FREE_PCT" ]; then continue; fi
+    # Don't nag about what you're using unless memory is getting tight (the warning zone).
+    if [ "$state" = "in use" ] && [ "$tight" = 0 ]; then continue; fi
+    [ "$state" = "in use" ] && hint="you're using it; close what you can spare before the Mac stalls"
     [ "$n" -gt 1 ] && state="$state, $n processes"
     flag "$grp" "$(mb "$kb")" "$state" "$hint"
   done <"$TMP/heavy"
