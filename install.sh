@@ -9,11 +9,17 @@ REPO=$(cd "$(dirname "$0")" && pwd)
 AGENTS=$HOME/Library/LaunchAgents
 SKILL=$HOME/.claude/skills/mac-tidy
 DOMAIN=gui/$(id -u)
+RETIRED="local.mac-tidy-guard"
 
 install() {
   [ -f "$REPO/mac-tidy.conf" ] || { cp "$REPO/mac-tidy.conf.example" "$REPO/mac-tidy.conf"; echo "wrote mac-tidy.conf from the example: set WORKTREE_ROOTS"; }
-  mkdir -p "$AGENTS" "$(dirname "$SKILL")"
+  mkdir -p "$AGENTS" "$(dirname "$SKILL")" "$HOME/Library/Logs/mac-tidy"
   local tpl label dst body
+  # Agents from earlier versions.
+  for label in $RETIRED; do
+    launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "unloaded old $label"
+    rm -f "$AGENTS/$label.plist"
+  done
   for tpl in "$REPO"/launchd/*.plist; do
     label=$(basename "$tpl" .plist); dst=$AGENTS/$label.plist
     body=$(sed "s|@REPO@|$REPO|g; s|@HOME@|$HOME|g" "$tpl")

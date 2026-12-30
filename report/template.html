@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mac-tidy report</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7fb,#0b1433);--card:light-dark(#fff,#101c45);--ink:light-dark(#0b1433,#e9edff);--soft:light-dark(#5a6386,#b9c2ea);--line:light-dark(#e3e6f0,#ffffff1a);--a:#3b4fd8;--b:#4fc1c6;--c:#e8452c;--y:#d9a400}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:30px;line-height:1.1;margin:0 0 4px}
+h2{font-size:18px;margin:28px 0 10px}
+.sub{color:var(--soft);margin:0 0 18px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;min-height:40px}
+button[aria-pressed=true]{background:var(--a);color:#fff;border-color:var(--a)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.tile b{display:block;font-size:26px;line-height:1.15}
+.tile span{color:var(--soft);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--soft);font-size:11px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--soft);font-weight:600}
+details{border-bottom:1px solid var(--line);padding:8px 0}
+summary{cursor:pointer}
+details ul{margin:6px 0 4px 18px;padding:0;color:var(--soft)}
+.tag{font-size:12px;padding:1px 8px;border-radius:99px;background:#3b4fd822;color:var(--a)}
+.empty{color:var(--soft)}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>mac-tidy</h1>
+<p class="sub" id="sub"></p>
+<div class="row" id="spans"></div>
+<div class="tiles" id="tiles"></div>
+<h2>Memory freed per run</h2>
+<div class="card"><svg id="freed" viewBox="0 0 1000 220"></svg></div>
+<h2>Free memory before and after each run</h2>
+<div class="card"><svg id="free" viewBox="0 0 1000 200"></svg></div>
+<h2>Needs you (from the latest run)</h2>
+<div class="card scroll" id="flags"></div>
+<h2>Runs</h2>
+<div class="card" id="runs"></div>
+</main>
+<script type="application/json" id="data">
+__DATA__
+</script>
+<script>
+{
+const all = JSON.parse(document.getElementById('data').textContent || '[]');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const gb = m => m >= 1024 ? (m / 1024).toFixed(1) + ' GB' : Math.round(m) + ' MB';
+const spans = [['Today', 'today'], ['7 days', 7], ['30 days', 30]];
+let span = 'today';
+const startOf = s => { const d = new Date(); if (s === 'today') { d.setHours(0, 0, 0, 0); return d / 1000; } return Date.now() / 1000 - s * 86400; };
+function render() {
+  const runs = all.filter(r => r.epoch >= startOf(span));
+  document.getElementById('spans').innerHTML = spans.map(([l, v]) => `<button data-v="${v}" aria-pressed="${String(v) === String(span)}">${l}</button>`).join('');
+  document.querySelectorAll('#spans button').forEach(b => b.onclick = () => { span = b.dataset.v === 'today' ? 'today' : +b.dataset.v; render(); });
+  const done = runs.flatMap(r => r.done);
+  const cnt = c => done.filter(d => c.includes(d.cat));
+  const sum = a => a.reduce((s, d) => s + (d.mb || 0), 0);
+  const tc = done.filter(d => d.cat === 'testcontainers').reduce((s, d) => s + (+((d.what.match(/remove (\d+)/) || [])[1] || 0)), 0);
+  document.getElementById('sub').textContent = runs.length ? `${runs.length} runs, last at ${runs[runs.length - 1].ts.slice(0, 16).replace('T', ' ')}` : 'No runs in this period.';
+  const tiles = [
+    [gb(runs.reduce((s, r) => s + r.freed_mb, 0)), 'memory freed'],
+    [cnt(['pantsd', 'process']).length, `processes stopped (${gb(sum(cnt(['pantsd', 'process'])))})`],
+    [cnt(['app']).length, `apps quit (${gb(sum(cnt(['app'])))})`],
+    [cnt(['container']).length, `containers stopped (${gb(sum(cnt(['container'])))})`],
+    [tc, 'stale testcontainers removed'],
+    [cnt(['worktree']).length, 'worktrees removed'],
+    [runs.filter(r => r.trigger === 'low-memory').length, 'low-memory runs'],
+  ];
+  document.getElementById('tiles').innerHTML = tiles.map(([v, l]) => `<div class="tile"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  // freed per run
+  const W = 1000, H = 220, P = 34, max = Math.max(1, ...runs.map(r => r.freed_mb));
+  const bw = runs.length ? Math.max(2, (W - P - 10) / runs.length - 3) : 0;
+  let s = `<line x1="${P}" y1="${H - 24}" x2="${W}" y2="${H - 24}" stroke="currentColor" stroke-opacity=".2"/><text x="0" y="14">${gb(max)}</text>`;
+  runs.forEach((r, i) => { const h = (r.freed_mb / max) * (H - 50), x = P + i * (bw + 3);
+    s += `<rect x="${x}" y="${H - 24 - h}" width="${bw}" height="${h}" rx="2" fill="${r.trigger === 'low-memory' ? 'var(--c)' : 'var(--a)'}"><title>${esc(r.ts.slice(0, 16))} ${esc(r.trigger)}: ${gb(r.freed_mb)}</title></rect>`; });
+  if (runs.length) s += `<text x="${P}" y="${H - 6}">${esc(runs[0].ts.slice(5, 16).replace('T', ' '))}</text><text x="${W}" y="${H - 6}" text-anchor="end">${esc(runs[runs.length - 1].ts.slice(5, 16).replace('T', ' '))}</text>`;
+  document.getElementById('freed').innerHTML = runs.length ? s : '<text x="10" y="30">No runs yet</text>';
+  // free memory
+  const H2 = 200, y = v => H2 - 24 - (v / 100) * (H2 - 40), xs = i => P + (runs.length > 1 ? i * (W - P - 10) / (runs.length - 1) : 0);
+  let f = `<text x="0" y="${y(100) + 4}">100%</text><text x="0" y="${y(0)}">0%</text><line x1="${P}" y1="${y(20)}" x2="${W}" y2="${y(20)}" stroke="var(--c)" stroke-dasharray="4 4" stroke-opacity=".6"/>`;
+  const path = k => runs.map((r, i) => `${i ? 'L' : 'M'}${xs(i)},${y(r[k])}`).join('');
+  if (runs.length) f += `<path d="${path('free_before')}" fill="none" stroke="var(--soft)" stroke-width="2"/><path d="${path('free_after')}" fill="none" stroke="var(--b)" stroke-width="2.5"/><text x="${W}" y="14" text-anchor="end">grey: before · teal: after · red: low-memory line</text>`;
+  document.getElementById('free').innerHTML = f;
+  // flags
+  const last = all[all.length - 1];
+  const fl = last ? last.flagged : [];
+  document.getElementById('flags').innerHTML = fl.length ? `<table><thead><tr><th>What</th><th>Memory</th><th>State</th><th>Suggestion</th></tr></thead><tbody>${fl.map(x => `<tr><td>${esc(x.name)}</td><td>${gb(x.mb)}</td><td>${esc(x.state)}</td><td>${esc(x.hint)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Nothing flagged.</p>';
+  // runs
+  document.getElementById('runs').innerHTML = runs.length ? runs.slice().reverse().map(r => `<details><summary>${esc(r.ts.slice(0, 16).replace('T', ' '))} <span class="tag">${esc(r.trigger)}</span> freed ${gb(r.freed_mb)} · free ${r.free_before}% → ${r.free_after}% · ${r.done.length} done, ${r.flagged.length} flagged, ${r.kept.length} kept</summary>
+    ${r.done.length ? `<b>Done</b><ul>${r.done.map(d => `<li>${esc(d.what)}</li>`).join('')}</ul>` : ''}
+    ${r.flagged.length ? `<b>Flagged</b><ul>${r.flagged.map(d => `<li>${esc(d.name)} ${gb(d.mb)} (${esc(d.state)}): ${esc(d.hint)}</li>`).join('')}</ul>` : ''}
+    ${r.kept.length ? `<b>Kept</b><ul>${r.kept.map(d => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}</details>`).join('') : '<p class="empty">No runs in this period.</p>';
+}
+render();
+}
+</script>
+</body>
+</html>
