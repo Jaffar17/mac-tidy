@@ -6,7 +6,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 printf 'STEP_CONTAINERS=0\nBG_IDLE_MIN=60\nBG_CLEAN_MIN_MB=300\n' >"$W/conf"
 export MAC_TIDY_STATE=$W/state MAC_TIDY_LOGDIR=$W/logs MAC_TIDY_CONF=$W/conf
 # shellcheck source=/dev/null
-for f in core activity schedule processes containers; do . "$REPO/lib/$f.sh"; done
+for f in core activity schedule processes containers report; do . "$REPO/lib/$f.sh"; done
 TMP=$W/tmp; mkdir -p "$TMP"; ME=501; DRY=1
 fail=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -75,6 +75,8 @@ zone() { F=$1 P=$2 SW=$3; printf '%s %s\n%s %s\n' $((NOW - 240)) "$4" "$NOW" "$3
 ok "warn at 9 GB swap even with 35% free (the second 30 Dec crash)" 'zone 35 2 9166 9100'
 ok "warn on a fast swap climb below 8 GB" 'zone 40 2 5000 4000'
 ok "no warning at 45% free, 2 GB flat swap" '! zone 45 2 2000 2000'
+ok "no warning at 9 GB swap that is flat (swap drains slowly after a spike)" '! zone 35 2 9200 9200'
+ok "no warning at 9 GB swap rising without memory pressure" '! zone 35 1 9300 9200'
 ok "warn at 30% free" 'zone 30 1 0 0'
 FLAG_SWAP_GB=""; ram_mb() { echo 16384; }
 ok "default swap line is half of RAM" '[ "$(flag_swap_mb)" = 8192 ]'
@@ -86,6 +88,22 @@ for c in "docker pull postgres:16" "/opt/homebrew/bin/docker build ." "go test .
 done
 ok "not busy: godoc" '[ -z "$(echo "godoc -http" | awk -v r="$busy_re" "\$0 ~ r")" ]'
 grep -qF "$busy_re" "$REPO/lib/containers.sh" || { echo "FAIL busy pattern in containers.sh differs from the test"; fail=1; }
+# Notifications: a flag repeats after FLAG_REPEAT_H, on escalation (warning -> low memory), or when much bigger.
+mem_free_pct() { echo 50; }
+DRY=0; FREED_MB=0; FLAG_REPEAT_H=3; : >"$STATE/flag-notified.tsv"; SENT=""
+notify() { SENT="$1 | $2"; }
+flags() { printf '%s\n' "$@" >"$TMP/flags"; : >"$TMP/done"; : >"$TMP/kept"; }
+say() { SENT=""; LEVEL=$1 WARN_ONLY_NEW=$2 summary "T" >/dev/null; }
+flags $'pantsd\t8000\tin use\th' $'Chrome\t7000\tin use\th'
+say 1 1; ok "first warning notifies, heaviest first" '[[ $SENT == *"Heaviest: pantsd 7.8 GB"* ]]'
+say 1 1; ok "the same warning again stays quiet" '[ -z "$SENT" ]'
+say 2 0; ok "low memory with nothing freed still notifies (escalation)" '[[ $SENT == *"nothing it can free"* ]]'
+flags $'pantsd\t11000\tin use\th' $'Chrome\t7000\tin use\th'
+say 1 1; ok "a flag that grew by over 1 GB and 25% notifies again" '[[ $SENT == *"pantsd 10.7 GB"* ]]'
+NOW=$((NOW + 4 * 3600)); flags $'Chrome\t7000\tin use\th'
+say 1 1; ok "after FLAG_REPEAT_H it notifies again" '[ -n "$SENT" ]'
+DRY=1
+
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
 unset -f mem_free_pct mem_pressure swap_used_mb
 NOW=$(date +%s); DONE=(); KEPT=()

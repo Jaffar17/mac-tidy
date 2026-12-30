@@ -47,8 +47,11 @@ memory_low() {
 # Warning zone: flag heavy things (in use too) and tell the user, before cleanup can no longer help.
 flag_zone() {
   local p; p=$(mem_pressure)
-  [ "$(mem_free_pct)" -le "$FLAG_ACTIVE_FREE_PCT" ] || [ "$p" -ge 4 ] || [ "$(swap_used_mb)" -ge "$(flag_swap_mb)" ] ||
-    { [ "$p" -ge 2 ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
+  local g; g=$(swap_growth_mb)
+  # A high swap level counts only while it is still rising under pressure; macOS gives swap back slowly.
+  [ "$(mem_free_pct)" -le "$FLAG_ACTIVE_FREE_PCT" ] || [ "$p" -ge 4 ] ||
+    { [ "$p" -ge 2 ] && [ "$g" -gt 0 ] && [ "$(swap_used_mb)" -ge "$(flag_swap_mb)" ]; } ||
+    { [ "$p" -ge 2 ] && [ "$g" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
 }
 warn_due() { [ $((NOW - $(cat "$STATE/last-warn" 2>/dev/null || echo 0))) -ge $((WATCH_EVERY_MIN * 60 - 10)) ]; }
 # Swap is recorded every tick (one sysctl), so a fast climb is seen within a minute, not at the next sample.

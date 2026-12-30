@@ -150,21 +150,19 @@ tidy_apps() {
 flag_heavy() {
   local tight=0 grp kb n big idlen state ago hint
   flag_zone && tight=1
-  awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
+  awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" && $10 !~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
     END{for (g in s) print g"\t"s[g]"\t"n[g]"\t"m[g]"\t"(g in a)}' "$TMP/procs" |
     awk -F'\t' -v ga=$((FLAG_APP_MB * 1024)) -v gp=$((FLAG_PROC_MB * 1024)) '$2>=ga || $4>=gp' | sort -t$'\t' -k2,2nr >"$TMP/heavy"
   # Memory held outside your apps: VMs and system services, mentioned only in the warning zone.
   if [ "$tight" = 1 ]; then
     awk -F'\t' -v me="$ME" -v gp=$((FLAG_PROC_MB * 1024)) '
       $10=="com.apple.Virtualization.VirtualMachine" {vm+=$4; next}
-      $7!=me && $10 ~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {sp+=$4; next}
-      $7!=me && $4>=gp && $10!="kernel_task" {print "system\t"$10"\t"$4}
+      $10 ~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {sp+=$4; next}
       END {if (vm>=gp) print "vm\tvirtual machines\t"vm; if (sp>=gp) print "spotlight\tSpotlight indexing\t"sp}' "$TMP/procs" >"$TMP/heavy-sys"
     while IFS=$'\t' read -r kind grp kb; do
       case $kind in
         vm) hint="Colima/Docker VMs: stop the ones you're not using (e.g. colima stop); a lower COLIMA_MEMORY keeps it smaller" ;;
         spotlight) hint="exclude code folders in System Settings > Spotlight > Search Privacy" ;;
-        *) hint="a system process; it usually settles once memory frees up" ;;
       esac
       flag "$grp" "$(mb "$kb")" "outside your apps" "$hint"
     done <"$TMP/heavy-sys"
