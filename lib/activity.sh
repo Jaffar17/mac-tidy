@@ -62,8 +62,6 @@ sample_all() {
   [ "$(cat "$STATE/last-sample" 2>/dev/null)" = "$NOW" ] && return 0
   gap=$(sample_gap)
   sample_cpu "$gap"; sample_containers "$gap"
-  [ -f "$STATE/swap-now" ] && mv "$STATE/swap-now" "$STATE/swap-prev"
-  swap_used_mb >"$STATE/swap-now"
   echo "$NOW" >"$STATE/last-sample"
 }
 # Seconds the Mac was asleep (or mac-tidy not running) since the last sample, beyond the normal interval; 0 if none.

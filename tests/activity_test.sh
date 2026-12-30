@@ -62,7 +62,7 @@ ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
 # Low memory: free %, critical pressure, or swap under pressure.
 WATCH_FREE_PCT=20 WATCH_SWAP_GB=6 WATCH_SWAP_GROWTH_MB=512
 mem_free_pct() { echo "$F"; }; mem_pressure() { echo "$P"; }; swap_used_mb() { echo "$SW"; }
-lowmem() { F=$1 P=$2 SW=$3; echo "$4" >"$STATE/swap-prev"; echo "$3" >"$STATE/swap-now"; memory_low; } # free pressure swap swap_before
+lowmem() { F=$1 P=$2 SW=$3; printf '%s %s\n%s %s\n' $((NOW - 240)) "$4" "$NOW" "$3" >"$STATE/swap.hist"; memory_low; } # free pressure swap swap_4min_ago
 ok "low at 15% free" 'lowmem 15 1 0 0'
 ok "not low at 33% free, normal pressure, no swap" '! lowmem 33 1 0 0'
 ok "low at 33% free with swap climbing to 14 GB under warn pressure (the 30 Dec freeze)" 'lowmem 33 2 14692 13000'

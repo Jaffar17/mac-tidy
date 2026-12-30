@@ -59,6 +59,7 @@ memory_run() {
 
 tick() {
   shift_for_sleep
+  record_swap
   sample_focus
   if sample_due; then
     take_lock || return 0

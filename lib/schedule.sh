@@ -44,11 +44,13 @@ memory_low() {
   [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$p" -ge 4 ] ||
     { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge $((WATCH_SWAP_GB * 1024)) ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
 }
-# Swap growth between the last two samples (sample_all records them).
-swap_growth_mb() {
-  local a b; a=$(cat "$STATE/swap-prev" 2>/dev/null) b=$(cat "$STATE/swap-now" 2>/dev/null)
-  [ -n "$a" ] && [ -n "$b" ] && echo $((b - a)) || echo 0
+# Swap is recorded every tick (one sysctl), so a fast climb is seen within a minute, not at the next sample.
+record_swap() {
+  { awk -v cut=$((NOW - WATCH_EVERY_MIN * 60 - 30)) '$1 >= cut' "$STATE/swap.hist" 2>/dev/null; echo "$NOW $(swap_used_mb)"; } >"$STATE/swap.hist.new"
+  mv "$STATE/swap.hist.new" "$STATE/swap.hist"
 }
+# Growth over the last WATCH_EVERY_MIN minutes: newest minus lowest.
+swap_growth_mb() { awk 'NR==1 || $2<lo {lo=$2} {last=$2} END{print (NR ? last-lo : 0)}' "$STATE/swap.hist" 2>/dev/null || echo 0; }
 watch_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }
 digest_due() {
   [ -n "$DIGEST_AT" ] || return 1
