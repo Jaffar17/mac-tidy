@@ -111,46 +111,41 @@ FLAGS=()  # "name<TAB>MB<TAB>state<TAB>hint"
 
 log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$([ "$DRY" = 1 ] && echo dry-run || echo "$TRIGGER")" "$*" >>"$LOG"; [ -t 2 ] || [ "${VERBOSE:-0}" = 1 ] && printf '%s\n' "$*" >&2; return 0; }
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
-# Notifications come from a small "mac-tidy" app so that clicking one opens the report. Plain osascript
-# notifications belong to Script Editor, which a click opens instead.
+# Notifications come from a small native "mac-tidy" app (notifier/main.swift): macOS asks once whether it may
+# notify, and clicking one opens the report. Built on first use; rebuilt when the source or repo path changes.
 NOTIFY_DIR="$HOME/Library/Application Support/mac-tidy"
 NOTIFY_APP="$NOTIFY_DIR/mac-tidy.app"
+NOTIFY_BIN="$NOTIFY_APP/Contents/MacOS/mac-tidy"
 build_notifier() {
-  [ -d "$NOTIFY_APP" ] && [ "$(cat "$NOTIFY_DIR/repo" 2>/dev/null)" = "$REPO" ] && return 0
-  mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"
-  # Launched with a pending message: show it. Launched by a click on a notification: open the report.
-  cat >"$NOTIFY_DIR/notifier.applescript" <<APPLESCRIPT
-on run
-  set f to "$NOTIFY_DIR/pending"
-  try
-    set msg to read (POSIX file f) as «class utf8»
-  on error
-    set msg to ""
-  end try
-  if msg is "" then
-    do shell script quoted form of "$REPO/mac-tidy.sh" & " report >/dev/null 2>&1 &"
-  else
-    do shell script "rm -f " & quoted form of f
-    display notification (paragraph 2 of msg) with title (paragraph 1 of msg) subtitle "Click for details"
-    delay 1
-  end if
-end run
-APPLESCRIPT
-  osacompile -o "$NOTIFY_APP" "$NOTIFY_DIR/notifier.applescript" >/dev/null 2>&1 || return 1
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.mac-tidy.notifier" "$NOTIFY_APP/Contents/Info.plist" 2>/dev/null ||
-    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string local.mac-tidy.notifier" "$NOTIFY_APP/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$NOTIFY_APP/Contents/Info.plist" 2>/dev/null
+  local src="$REPO/notifier/main.swift" stamp
+  stamp="$REPO $(shasum "$src" 2>/dev/null | cut -c1-12)"
+  [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
+  command -v swiftc >/dev/null || return 1
+  mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
+  cat >"$NOTIFY_APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.mac-tidy.notifier</string>
+  <key>CFBundleName</key><string>mac-tidy</string>
+  <key>CFBundleDisplayName</key><string>mac-tidy</string>
+  <key>CFBundleExecutable</key><string>mac-tidy</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+  with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; return 1; }
   codesign --force -s - "$NOTIFY_APP" >/dev/null 2>&1
-  echo "$REPO" >"$NOTIFY_DIR/repo"
+  echo "$REPO" >"$NOTIFY_DIR/repo"; echo "$stamp" >"$NOTIFY_DIR/built"
 }
 notify() { # notify <title> <message>
   [ "$DRY" = 1 ] && return 0
-  if build_notifier; then
-    printf '%s\n%s\n' "$1" "$(tr '\n' ' ' <<<"$2")" >"$NOTIFY_DIR/pending"
-    open -g -a "$NOTIFY_APP" && return 0
-  fi
+  # Run detached: the first notification waits for the user's answer to the permission prompt.
+  if build_notifier; then ("$NOTIFY_BIN" --notify "$1" "$2" >/dev/null 2>&1 &); return 0; fi
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
+notify_status() { build_notifier && "$NOTIFY_BIN" --status 2>/dev/null || echo "unavailable (no swiftc)"; }
 act() { # act <category> <MB freed> <description> <command...>: runs it unless dry-run
   local cat=$1 mb=$2 what=$3; shift 3
   if [ "$DRY" = 1 ]; then log "would: $what"; DONE+=("$cat"$'\t'"would $what"$'\t'"$mb"); return 0; fi

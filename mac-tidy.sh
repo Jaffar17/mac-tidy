@@ -108,6 +108,7 @@ show_config() {
   printf '%-24s %s\n' WORKTREE_ROOTS "${WORKTREE_ROOTS[*]+"${WORKTREE_ROOTS[*]}"}"
   echo; describe_schedule; echo
   echo "settings file: $CONF"
+  echo "notifications: $(notify_status)"
 }
 
 case $MODE in

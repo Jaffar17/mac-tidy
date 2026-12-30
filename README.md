@@ -44,7 +44,7 @@ Out of the box it only stops what restarts by itself (build daemons, testcontain
 ./mac-tidy.sh config           # every setting in effect
 ```
 
-Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90); `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. Notifications come from a small `mac-tidy` helper app that is built on first use in `~/Library/Application Support/mac-tidy/`; clicking one opens the report.
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90); `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. Notifications come from a small native `mac-tidy` app (`notifier/main.swift`, built with the Xcode command line tools on first use into `~/Library/Application Support/mac-tidy/`). macOS asks once whether it may send notifications; clicking one opens the report. `./mac-tidy.sh config` shows whether notifications are allowed.
 
 In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
 
@@ -59,7 +59,7 @@ cd ~/mac-tidy
 
 `install.sh` loads one launchd agent (`local.mac-tidy`) and links `skill/` to `~/.claude/skills/mac-tidy`. `./install.sh uninstall` reverses it, and `./install.sh status` shows what's installed.
 
-Needs macOS with its `/bin/bash` 3.2 and `jq`; `gh` (logged in) for worktrees; `docker` for containers; `colima` only if you use it.
+Needs macOS with its `/bin/bash` 3.2, `jq` and the Xcode command line tools (`swiftc`, for notifications); `gh` (logged in) for worktrees; `docker` for containers; `colima` only if you use it.
 
 ## Contributing
 
