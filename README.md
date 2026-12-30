@@ -62,7 +62,7 @@ Needs macOS with its `/bin/bash` 3.2 and `jq`; `gh` (logged in) for worktrees; `
 
 ## Contributing
 
-The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh` and `bash tests/activity_test.sh` before a PR.
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh` and `bash tests/activity_test.sh` before a PR.
 
 ## License
 
