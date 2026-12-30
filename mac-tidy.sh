@@ -4,6 +4,7 @@
 #   mac-tidy.sh guard      cheap check (launchd, every 5 min); tidies memory only when it runs low
 #   mac-tidy.sh dry-run    show what run would do, change nothing
 #   mac-tidy.sh guard --force [--dry-run]   tidy memory now as if it were low
+#   mac-tidy.sh stats [days]    what it did over the last days (default 7) and the Mac's state now
 # Settings: mac-tidy.conf beside this script (copy mac-tidy.conf.example; defaults below).
 set -uo pipefail
 
@@ -46,7 +47,7 @@ DONE=()     # what changed, for the summary
 KEPT=()     # what was left alone and why it matters
 FREED_KB=0
 
-log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$MODE" "$*" | tee -a "$LOG" >&2; }
+log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$([ "$DRY" = 1 ] && echo dry-run || echo "$MODE")" "$*" | tee -a "$LOG" >&2; }
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 notify() {
   [ "$DRY" = 1 ] && return
@@ -298,7 +299,7 @@ top_users() { # biggest memory users by program, for the notification
 summary() {
   local title=$1 body d k
   for d in "${DONE[@]+"${DONE[@]}"}"; do echo "  done: $d"; done
-  for k in "${KEPT[@]+"${KEPT[@]}"}"; do echo "  kept: $k"; done
+  for k in "${KEPT[@]+"${KEPT[@]}"}"; do echo "  kept: $k"; [ "$DRY" = 1 ] || printf '%s [%s] kept: %s\n' "$(date '+%F %T')" "$MODE" "$k" >>"$LOG"; done
   body="${#DONE[@]} actions, ~$((FREED_KB / 1024)) MB freed. Free memory now $(mem_free_pct)%."
   [ ${#KEPT[@]} -gt 0 ] && body+=" ${#KEPT[@]} items kept (see log)."
   log "$title: $body"
@@ -308,7 +309,50 @@ summary() {
 # Keep the log under ~1 MB.
 [ -f "$LOG" ] && [ "$(stat -f %z "$LOG")" -gt 1048576 ] && mv "$LOG" "$LOG.1"
 
+stats() {
+  local days=${1:-7} since label next
+  since=$(date -v-"${days}"d '+%F %T')
+  echo "mac-tidy, last $days days (since $since)"
+  cat "$LOG.1" "$LOG" 2>/dev/null | awk -v since="$since" '
+    substr($0,1,19) < since || / \[dry-run\] / {next}
+    / \[run\] start:/ {runs++}
+    / \[guard\] low memory:/ {guards++}
+    / (Mac tidy|Mac low on memory): / {if (match($0, /~[0-9]+ MB/)) mb += substr($0, RSTART+1, RLENGTH-4); last=$0}
+    / did: kill pantsd/ {pantsd++}
+    / did: kill orphaned Pants/ {orphans++}
+    / did: remove worktree/ {wt++}
+    / did: delete merged branch/ {br++}
+    / did: remove [0-9]+ stale testcontainers/ {match($0, /remove [0-9]+/); tc += substr($0, RSTART+7, RLENGTH-7)}
+    / did: start Colima/ {colima++}
+    / failed: / {failed++; lastfail=$0}
+    / kept: Colima restart/ {lastcolima=$0}
+    END {
+      printf "  hourly runs        %d\n  low-memory guards  %d\n  memory freed       ~%.1f GB\n", runs, guards, mb/1024
+      printf "  pantsd stopped     %d (+%d orphaned clients)\n  worktrees removed  %d (%d merged branches deleted)\n", pantsd, orphans, wt, br
+      printf "  testcontainers     %d removed\n  Colima restarts    %d\n  failures           %d\n", tc, colima, failed
+      if (last) print "  last run           " substr(last,1,19) " " substr(last, index(last,": ")+2)
+      if (lastcolima) print "  Colima on hold     " substr(lastcolima, index(lastcolima,"skipped: ")+9) " (" substr(lastcolima,1,16) ")"
+      if (lastfail) print "  last failure       " lastfail
+    }'
+  echo; echo "now"
+  snapshot_procs
+  echo "  free memory        $(mem_free_pct)% (guard acts at ${GUARD_FREE_PCT}%), pressure $(mem_pressure), swap $(sysctl -n vm.swapusage | awk '{print $6}') used"
+  awk -F'\t' '$6 ~ /^pantsd \[/ {n++; s+=$4} END{printf "  pantsd             %d running, %d MB\n", n, s/1024}' "$TMP/procs"
+  local root repo n=0
+  for root in "${WORKTREE_ROOTS[@]+"${WORKTREE_ROOTS[@]}"}"; do
+    for repo in "$root"/*/; do [ -d "$repo/.git" ] && n=$((n + $(git -C "$repo" worktree list | wc -l) - 1)); done
+  done
+  echo "  worktrees          $n"
+  colima list 2>/dev/null | awk -v p="$COLIMA_PROFILE" '$1==p {printf "  Colima             %s, %s CPU, %s %s (cap %s CPU / %s GiB)\n", $2, $4, $5, "", c, m}' c="$COLIMA_CPU" m="$COLIMA_MEMORY"
+  for label in local.mac-tidy local.mac-tidy-guard; do
+    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 && echo "  $label  loaded" || echo "  $label  NOT loaded"
+  done
+  next=$(( $(date +%H | sed 's/^0//') + 1 ))
+  if [ "$next" -ge 12 ] && [ "$next" -le 18 ]; then echo "  next hourly run    $(printf %02d "$next"):00"; else echo "  next hourly run    12:00"; fi
+}
+
 case $MODE in
+  stats) stats "${2:-7}" ;;
   run | dry-run)
     take_lock
     log "start: free memory $(mem_free_pct)%, pressure $(mem_pressure)"

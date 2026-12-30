@@ -11,6 +11,8 @@ Worker sessions started by the orchestrate skill run only `dry-run`; `run` and `
 
 1. Run `~/mac-tidy/mac-tidy.sh dry-run` and show Jaffar the `done:` and `kept:` lines in short.
 2. If he asked to clean up (not just to look), run `~/mac-tidy/mac-tidy.sh run`. For memory only (no worktrees), run `~/mac-tidy/mac-tidy.sh guard --force`.
+For "how is it doing" or stats, run `~/mac-tidy/mac-tidy.sh stats` (add a number of days, e.g. `stats 30`) and show the output.
+
 3. Report what it freed and what it kept and why, from its output. The full history is in `~/Library/Logs/mac-tidy.log`.
 
 What it never does, so don't work around it: remove a worktree with uncommitted changes, unpushed commits, an open PR or a live process in it; restart Colima while containers run or a `/tmp/*docker*.lock` is held; touch Docker volumes; kill Claude sessions. Settings (caps, thresholds, worktree roots) are in `~/mac-tidy/mac-tidy.conf`.

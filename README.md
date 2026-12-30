@@ -41,6 +41,6 @@ cd ~/mac-tidy
 
 `install.sh` renders `launchd/*.plist` into `~/Library/LaunchAgents`, loads them, and links `skill/` to `~/.claude/skills/mac-tidy`. `./install.sh uninstall` reverses it.
 
-Log: `~/Library/Logs/mac-tidy.log`. A macOS notification appears whenever a run freed something.
+`./mac-tidy.sh stats [days]` sums up what it did (default: last 7 days) and shows the Mac's state now: free memory, pantsd, worktrees, Colima, whether the agents are loaded. Log: `~/Library/Logs/mac-tidy.log`. A macOS notification appears whenever a run freed something.
 
 Needs: macOS `/bin/bash` 3.2, `jq`, `gh` (logged in), `colima` and `docker` for the Colima step.
