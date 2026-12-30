@@ -1,0 +1,52 @@
+# shellcheck shell=bash
+# When things are due. launchd wakes mac-tidy every minute; nothing here needs a reinstall to change.
+
+hm_min() { local h=${1%%:*} m=${1##*:}; echo $((10#$h * 60 + 10#$m)); }
+now_min() { echo $((10#$(date -r "$NOW" +%H) * 60 + 10#$(date -r "$NOW" +%M))); }
+
+day_in() { # day_in <1-7> <spec like Mon-Fri or Mon,Wed,Sat or daily>
+  local d=$1 spec part a b
+  spec=$(tr '[:upper:]' '[:lower:]' <<<"${2:-daily}" | tr -d ' ' | sed 's/mon/1/g;s/tue/2/g;s/wed/3/g;s/thu/4/g;s/fri/5/g;s/sat/6/g;s/sun/7/g')
+  [ "$spec" = daily ] || [ -z "$spec" ] && return 0
+  local IFS=,
+  for part in $spec; do
+    case $part in
+      *-*) a=${part%-*}; b=${part#*-}
+        if [ "$a" -le "$b" ]; then [ "$d" -ge "$a" ] && [ "$d" -le "$b" ] && return 0
+        else { [ "$d" -ge "$a" ] || [ "$d" -le "$b" ]; } && return 0; fi ;;
+      *) [ "$d" = "$part" ] && return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# The current run slot ("<date>-<n>"), or nothing outside the window or on an off day.
+# Slots are counted from the window's start, so runs land on the same minutes every day.
+run_slot() {
+  local m start=0 end=1439 since day=$NOW
+  m=$(now_min)
+  if [ -n "$RUN_WINDOW" ]; then start=$(hm_min "${RUN_WINDOW%-*}"); end=$(hm_min "${RUN_WINDOW#*-}"); fi
+  if [ "$start" -le "$end" ]; then
+    { [ "$m" -ge "$start" ] && [ "$m" -le "$end" ]; } || return 0
+    since=$((m - start))
+  elif [ "$m" -ge "$start" ]; then since=$((m - start))
+  elif [ "$m" -le "$end" ]; then since=$((m + 1440 - start)); day=$((NOW - 86400)) # window began yesterday
+  else return 0; fi
+  day_in "$(date -r "$day" +%u)" "$RUN_DAYS" || return 0
+  echo "$(date -r "$day" +%F)-$((since / RUN_EVERY_MIN))"
+}
+run_due() { local s; s=$(run_slot); [ -n "$s" ] && [ "$s" != "$(cat "$STATE/last-slot" 2>/dev/null)" ]; }
+mark_run_slot() { run_slot >"$STATE/last-slot"; }
+
+sample_due() { [ $((NOW - $(cat "$STATE/last-sample" 2>/dev/null || echo 0))) -ge $((WATCH_EVERY_MIN * 60 - 10)) ]; }
+memory_low() { [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$(mem_pressure)" -ge 4 ]; }
+watch_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }
+digest_due() {
+  [ -n "$DIGEST_AT" ] || return 1
+  [ "$(now_min)" -ge "$(hm_min "$DIGEST_AT")" ] || return 1
+  [ "$(cat "$STATE/last-digest" 2>/dev/null)" != "$(date -r "$NOW" +%F)" ]
+}
+describe_schedule() {
+  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free' \
+    "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT"
+}

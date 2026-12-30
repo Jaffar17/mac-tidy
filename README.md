@@ -1,46 +1,65 @@
 # mac-tidy
 
-Keeps a Mac from running out of memory. It stops idle Pants daemons, removes git worktrees whose PR is done, and keeps the Colima VM capped and fresh.
+A memory manager for engineers on a Mac. It frees memory held by things you have stopped using (idle background processes and dev daemons, apps you haven't touched for hours, idle Docker containers on any runtime, finished git worktrees) and tells you about heavy apps you are still using, without getting in your way.
+
+## How it decides
+
+It measures each process's real memory footprint (compressed memory included, which RSS misses) and watches two signals of use:
+
+- **Which app is in front**, sampled every minute, only while you're at the keyboard.
+- **CPU used between checks** for every process and container. Nearly zero for a long time means idle.
+
+Then, for each thing using memory:
+
+| What | Done automatically | Never touched |
+|---|---|---|
+| Idle `pantsd` and detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
+| Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
+| Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large (an app with unsaved work asks first, so nothing is lost) | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools...) |
+| Heavy apps and process groups | flagged above `FLAG_APP_MB` / `FLAG_PROC_MB`, with a suggested command; ones you're using only when memory is tight | — |
+| Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman) | flagged when idle (no CPU, network or disk activity) for `CONTAINER_IDLE_MIN`, stopped with `CONTAINER_ACTION=stop`; stale testcontainers removed; Colima kept at its cap and restarted when idle | protected names, `mac-tidy.keep=true`, dev containers, restart policy always; everything while a `/tmp/*docker*.lock` is held or a build, pull or test is running; daemons it can't tell are local (flag only); volumes and images |
+| Git worktrees under `WORKTREE_ROOTS` | removed once their PR is merged or closed for `PR_GRACE_H` | uncommitted changes, unpushed commits, open PRs, a live process in them |
 
 ## When it runs
 
-| Trigger | What |
-|---|---|
-| `local.mac-tidy` (launchd) | full `run` on the hour, 12:00 to 18:00 |
-| `local.mac-tidy-guard` (launchd) | every 5 min; acts only when free memory (`kern.memorystatus_level`) is 20% or below, or pressure is critical; memory steps only, 15 min cooldown |
-| `/mac-tidy` in Claude Code | any session runs `dry-run`, `run` or `guard --force` on request |
+launchd wakes it every minute; your settings decide what that minute does:
 
-## What it does
+- **Every minute:** note which app is in front. Takes milliseconds.
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), tidy straight away, at any time of day.
+- **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, including worktrees.
+- **At `DIGEST_AT` (18:05):** one summary notification for the day.
 
-- **Pants:** stops `pantsd` idle for 30+ min (10 when memory is low), or whose worktree is gone. Also stops orphaned Pants clients older than 2 h, which hold `~/.cache/pants/lmdb_store` and hang new runs. A daemon with child processes, a live client or an open request is left alone.
-- **Worktrees** under `WORKTREE_ROOTS`: removes those whose PR (`gh pr list --author @me`) has been merged or closed for 24 h or more, and detached checkouts idle 2+ days. Deletes the branch only when its PR merged. Keeps any worktree that has:
-  - uncommitted changes
-  - an open PR
-  - commits that never landed (patch-id checked, so rebase merges count as landed)
-  - a live process working in it
-  - ignored files that aren't build output and differ from the main checkout
+All of these are settings in `mac-tidy.conf` and take effect on the next minute, with no reinstall. Time the Mac spends asleep never counts as idle time.
 
-  Removes nothing in a repo where `gh` or `lsof` fails.
-- **Colima:** capped at `COLIMA_CPU` / `COLIMA_MEMORY`. Restarts only when idle (no containers, no `/tmp/*docker*.lock`, no Docker or test clients running) and when one of these holds:
-  - the cap differs
-  - less than 25% of the VM's memory is free
-  - it has been up more than 24 h
-  - Docker has stayed silent across two checks
+Out of the box it only stops what restarts by itself (build daemons, testcontainers) and removes finished worktrees; quitting apps and stopping containers are flagged until you turn them on.
 
-  Removes stale testcontainers and never touches volumes. Otherwise drops the VM's page cache.
+## Seeing what it did
+
+```sh
+./mac-tidy.sh stats            # today: freed memory, what was stopped, what needs you, the Mac now
+./mac-tidy.sh stats 7          # last 7 days (or 30)
+./mac-tidy.sh log 5            # the last 5 runs in detail: done, flagged, kept and why
+./mac-tidy.sh report           # HTML dashboard of the last 30 days, opens in your browser
+./mac-tidy.sh config           # every setting in effect
+```
+
+Every run appends one JSON record to `~/Library/Logs/mac-tidy/runs.jsonl`; `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item.
+
+In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
 
 ## Install
 
 ```sh
 git clone https://github.com/Jaffar17/mac-tidy.git ~/mac-tidy
 cd ~/mac-tidy
-./install.sh            # writes mac-tidy.conf from the example on first run; edit it, then run again
-./install.sh status
-./mac-tidy.sh dry-run   # see what a run would do
+./install.sh             # first run writes mac-tidy.conf from the example: set WORKTREE_ROOTS, then run again
+./mac-tidy.sh dry-run    # what a run would do now, changing nothing
 ```
 
-`install.sh` renders `launchd/*.plist` into `~/Library/LaunchAgents`, loads them, and links `skill/` to `~/.claude/skills/mac-tidy`. `./install.sh uninstall` reverses it.
+`install.sh` loads one launchd agent (`local.mac-tidy`) and links `skill/` to `~/.claude/skills/mac-tidy`. `./install.sh uninstall` reverses it, and `./install.sh status` shows what's installed.
 
-`./mac-tidy.sh stats [days]` sums up what it did (default: last 7 days) and shows the Mac's state now: free memory, pantsd, worktrees, Colima, whether the agents are loaded. Log: `~/Library/Logs/mac-tidy.log`. A macOS notification appears whenever a run freed something.
+Needs macOS with its `/bin/bash` 3.2 and `jq`; `gh` (logged in) for worktrees; `docker` for containers; `colima` only if you use it.
 
-Needs: macOS `/bin/bash` 3.2, `jq`, `gh` (logged in), `colima` and `docker` for the Colima step.
+## Contributing
+
+The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh` and `bash tests/activity_test.sh` before a PR.

@@ -1,0 +1,168 @@
+# shellcheck shell=bash
+# Processes and apps. Stops only what restarts on its own or is plainly abandoned, quits apps you haven't
+# used for hours, and flags the rest. Anything you are using is never stopped.
+
+ME=$(id -u)
+
+# ---------- Pants ----------
+# awk test for a Pants client process (not pantsd): judged by the program, never by its arguments.
+PANTS_CLIENT='$6 !~ /^pantsd/ && ($6 ~ /^[^ ]*\/(native_client|pants|scie-pants)( |$)/ || $6 ~ /^[^ ]*\/python[0-9.]*( -[^ ]+)* ([^ ]*\/bin\/pants|[^ ]*pants\.pex|-m pants)( |$)/)'
+
+tidy_pants() {
+  local idle_min=$1 pid et rss cmd root age line last ago busy
+  awk -F'\t' '$6 ~ /^pantsd \[/ {print $1"|"$3"|"$4"|"$6}' "$TMP/procs" >"$TMP/pantsd"
+  while IFS='|' read -r pid et rss cmd; do
+    root=${cmd#pantsd [}; root=${root%]*}; root=${root%"${root##*[![:space:]]}"}
+    age=$(etime_s "$et")
+    if [ ! -d "$root" ]; then
+      act pantsd "$(mb "$rss")" "stop pantsd $pid (worktree gone: $(basename "$root"), $(mb "$rss") MB)" kill_gently "$pid"
+      continue
+    fi
+    # Busy: a child process (tests, tools), a Pants client in this buildroot, or a request still open in the log.
+    busy=$(awk -F'\t' -v r="$root" -v me="$pid" "\$2==me || (\$1!=me && ($PANTS_CLIENT) && (\$5==r || index(\$5, r\"/\")==1))" "$TMP/procs" | head -1)
+    if [ -n "$busy" ]; then keep "pantsd $(basename "$root"): a Pants run is in progress"; continue; fi
+    line=$(grep -E 'handling request|request completed' "$root/.pants.d/workdir/pants.log" 2>/dev/null | tail -1)
+    last=$(cut -c1-8 <<<"$line")
+    if [ -n "$last" ]; then
+      ago=$((NOW - $(date -j -f '%H:%M:%S' "$last" +%s 2>/dev/null || echo "$NOW")))
+      [ "$ago" -lt 0 ] && ago=$((ago + 86400))
+      [ "$ago" -gt "$age" ] && ago=$age
+      if [[ $line == *"handling request"* ]] && [ "$ago" -lt 21600 ]; then
+        keep "pantsd $(basename "$root"): request open for $((ago / 60)) min"; continue
+      fi
+    else
+      ago=$age
+    fi
+    if [ "$ago" -ge $((idle_min * 60)) ]; then
+      act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), idle $((ago / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "pantsd"
+    fi
+  done <"$TMP/pantsd"
+
+  # Orphaned Pants clients hold ~/.cache/pants/lmdb_store and make every new Pants run hang.
+  awk -F'\t' -v max=$((PANTS_ORPHAN_MAX_H * 3600)) '
+    function secs(t,  d,a,n){d=0; if(index(t,"-")){split(t,a,"-"); d=a[1]; t=a[2]} n=split(t,a,":"); return d*86400 + (n==3 ? a[1]*3600+a[2]*60+a[3] : a[1]*60+a[2])}
+    $2==1 && ('"$PANTS_CLIENT"') && secs($3) > max {print $1"\t"$4"\t"$3}' "$TMP/procs" >"$TMP/pants-orphans"
+  while IFS=$'\t' read -r pid rss et; do
+    act pantsd "$(mb "$rss")" "stop orphaned Pants client $pid (running $et)" kill_gently "$pid"
+  done <"$TMP/pants-orphans"
+}
+
+# ---------- Background processes ----------
+# Detached = no terminal, parent gone (adopted by launchd) and not a launchd job or app.
+# Build daemons in DEV_DAEMONS are stopped when idle; any other detached process (a nohup job, a local server)
+# is only flagged unless BG_ORPHAN_ACTION=stop. Something with a live parent is never touched here.
+tidy_background() {
+  local factor=$1 min_idle pid rss kind grp cmd idle
+  min_idle=$((BG_IDLE_MIN * 60 / factor))
+  awk -F'\t' -v me="$ME" -v min=$((BG_CLEAN_MIN_MB * 1024)) -v prot="^(${PROTECT_PROCESSES})\$" -v dev="^(${DEV_DAEMONS})\$" '
+    FILENAME==ARGV[1] {ld[$1]=1; next}
+    FILENAME==ARGV[2] {ap[$1]=1; next}
+    $7!=me || $4<min || $8!="??" || $2!=1 || ($1 in ld) || ($1 in ap) || $6 ~ /^pantsd/ {next}
+    $6 ~ /^\/(System|usr\/libexec|usr\/sbin|sbin|Library\/Apple)\// {next}
+    {
+      n=split($6, w, " "); b=w[1]; sub(/.*\//, "", b)
+      if (b ~ prot) next
+      kind="orphan"; main=""
+      if (b ~ dev) kind="daemon"
+      else {   # interpreters: judge only by the main class, module or script, never other arguments
+        skip=0
+        for (i=2; i<=n; i++) {
+          t=w[i]
+          if (skip) {skip=0; continue}
+          if (b=="java" && t ~ /^(-cp|-classpath|--class-path|-jar|-p|--module-path|--add-opens|--add-exports|--add-modules)$/) {skip=1; continue}
+          if (b ~ /^python[0-9.]*$/ && t=="-m") {main=w[i+1]; break}
+          if (t ~ /^-/) continue
+          main=t; break
+        }
+        if (b !~ /^(java|python[0-9.]*|node)$/) main=""
+        if (main!="") { m=split(main, q, /[.\/]/); last=q[m]; if (m>1 && last ~ /^(js|py|jar)$/) last=q[m-1]; if (last ~ dev) kind="daemon" }
+      }
+      print $1"|"$4"|"kind"|"b"|"substr($6, 1, 60)
+    }' "$TMP/launchd-pids" "$TMP/app-pids" "$TMP/procs" >"$TMP/bg"
+  while IFS='|' read -r pid rss kind grp cmd; do
+    idle=$(idle_s "$pid")
+    [ "$idle" -ge "$min_idle" ] || continue
+    if [ "$kind" = daemon ] || [ "$BG_ORPHAN_ACTION" = stop ]; then
+      act process "$(mb "$rss")" "stop $grp $pid (detached, idle $((idle / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
+    else
+      flag "$grp $pid" "$(mb "$rss")" "detached, idle $((idle / 60)) min" "kill $pid if you no longer need it: $cmd"
+    fi
+  done <"$TMP/bg"
+}
+
+# ---------- Apps ----------
+gui_apps() { # name<TAB>pid for regular apps (Dock icon), not menu-bar helpers
+  lsappinfo list 2>/dev/null | awk '
+    /^ *[0-9]+\) "/ {match($0, /"[^"]*"/); n=substr($0, RSTART+1, RLENGTH-2)}
+    / pid = [0-9]+/ && /type="Foreground"/ {match($0, /pid = [0-9]+/); print n"\t"substr($0, RSTART+6, RLENGTH-6)}'
+}
+quit_app() { # asks the app to quit, like ⌘Q; fails if it is still open after 20 s
+  local pid=$1 i
+  osascript -l JavaScript -e "ObjC.import('AppKit'); var a=\$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid); if (a) a.terminate; ''" >/dev/null 2>&1
+  for i in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  return 1
+}
+group_kb() { awk -F'\t' -v g="$1" -v me="$ME" '$10==g && $7==me {s+=$4} END{print s+0}' "$TMP/procs"; }
+
+tidy_apps() {
+  local factor=$1 name pid kb ago idle need
+  [ "$APP_AUTO_QUIT" = 1 ] || return 0
+  need=$((APP_QUIT_IDLE_H * 3600 / factor))
+  # Until tracking has run that long, "not used" can't be told from "not seen yet".
+  [ "$(tracking_age)" -ge "$need" ] || return 0
+  gui_apps >"$TMP/apps"
+  while IFS=$'\t' read -r name pid; do
+    [ -n "$name" ] && [ -n "$pid" ] || continue
+    [[ $name =~ ^(${APP_NEVER_QUIT})$ ]] && continue
+    kb=$(group_kb "$name")
+    [ "$kb" -ge $((APP_QUIT_MIN_MB * 1024)) ] || continue
+    ago=$(focused_ago "$name"); ago=${ago:-$(tracking_age)}
+    [ "$ago" -ge "$need" ] || continue
+    idle=$(idle_s "app:$name")
+    if [ "$idle" -lt 1800 ]; then keep "$name: not used for $((ago / 3600)) h but still working"; continue; fi
+    if ! act app "$(mb "$kb")" "quit $name (not used for $((ago / 3600)) h, $(mb "$kb") MB)" quit_app "$pid"; then
+      flag "$name" "$(mb "$kb")" "asked to quit, still open" "probably has unsaved work; save and quit it"
+    fi
+  done <"$TMP/apps"
+}
+
+# ---------- Flags ----------
+# Anything big that wasn't cleaned: apps and program groups over FLAG_APP_MB, or one process over FLAG_PROC_MB.
+flag_heavy() {
+  local free grp kb n big idlen state ago hint
+  free=$(mem_free_pct)
+  awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
+    END{for (g in s) print g"\t"s[g]"\t"n[g]"\t"m[g]"\t"(g in a)}' "$TMP/procs" |
+    awk -F'\t' -v ga=$((FLAG_APP_MB * 1024)) -v gp=$((FLAG_PROC_MB * 1024)) '$2>=ga || $4>=gp' | sort -t$'\t' -k2,2nr >"$TMP/heavy"
+  gui_apps | cut -f1 >"$TMP/gui-names"
+  while IFS=$'\t' read -r grp kb n big isapp; do
+    # Only real GUI apps have a "last used" time; a bundled CLI (Claude Code ships as claude.app) is judged per process.
+    isapp=0; grep -qxF "$grp" "$TMP/gui-names" && isapp=1
+    idlen=$(awk -F'\t' -v g="$grp" -v me="$ME" -v now="$NOW" -v min=$((BG_IDLE_MIN * 60)) 'FILENAME==ARGV[1]{if ($5!="" && now-$5>=min) i[$1]=1; next} $10==g && $7==me && ($1 in i){c++} END{print c+0}' "$STATE/cpu.tsv" "$TMP/procs")
+    if [ "$isapp" = 1 ]; then
+      ago=$(focused_ago "$grp")
+      if [ -n "$ago" ] && [ "$ago" -lt $((ACTIVE_WINDOW_MIN * 60)) ]; then state="in use"
+      elif [ "$(idle_s "app:$grp")" -ge 1800 ]; then state="idle"; else state="working in the background"; fi
+      hint="close tabs or windows you don't need, or quit it"
+    else
+      if [ "$idlen" -ge "$n" ]; then state="idle"; elif [ "$idlen" -gt 0 ]; then state="$idlen of $n idle"; else state="in use"; fi
+      # Only detached processes get a kill command; ones in a terminal are yours to close there.
+      hint=$(awk -F'\t' -v g="$grp" -v me="$ME" -v now="$NOW" -v min=$((BG_IDLE_MIN * 60)) 'FILENAME==ARGV[1]{if ($5!="" && now-$5>=min) i[$1]=1; next} $10==g && $7==me && $8=="??" && $2==1 && ($1 in i){c++; if (c<=8) printf "%s ", $1} END{if (c>8) printf "... (%d in all)", c}' "$STATE/cpu.tsv" "$TMP/procs")
+      if [ -n "$hint" ]; then hint="stop the idle detached ones: kill $hint"
+      elif [ "$idlen" -gt 0 ]; then hint="close the idle ones in their terminals"
+      else hint="in use"; fi
+    fi
+    # Don't nag about what you're using unless memory is actually getting tight.
+    if [ "$state" = "in use" ] && [ "$free" -gt "$FLAG_ACTIVE_FREE_PCT" ]; then continue; fi
+    [ "$n" -gt 1 ] && state="$state, $n processes"
+    flag "$grp" "$(mb "$kb")" "$state" "$hint"
+  done <"$TMP/heavy"
+}
+
+tidy_processes() { # tidy_processes <factor>: 1 on schedule, 2 when memory is low (halves the waits)
+  local factor=${1:-1} pidle=$PANTSD_IDLE_MIN
+  [ "$factor" -gt 1 ] && pidle=$PANTSD_IDLE_MIN_WATCH
+  tidy_pants "$pidle"
+  tidy_background "$factor"
+  tidy_apps "$factor"
+}

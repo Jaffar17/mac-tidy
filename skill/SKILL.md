@@ -1,18 +1,29 @@
 ---
 name: mac-tidy
-description: Free memory on this Mac now - kill idle Pants daemons and orphaned Pants clients, remove git worktrees whose PR is merged or closed, and restart Colima at its cap when idle. Use when Jaffar asks to run mac tidy, clean up pants/worktrees/colima, free memory, or says the Mac is slow, swapping or out of memory, and when he types /mac-tidy.
+description: Memory manager for this Mac. Shows what is using memory and frees it - idle background processes and dev daemons (pantsd, Gradle...), apps not used for hours, idle Docker containers on any runtime (Docker Desktop, Colima, OrbStack, Rancher, Podman), finished git worktrees - and flags heavy apps you are using. Use when the user asks to run mac tidy, free memory, clean up processes/containers/worktrees, asks why the Mac is slow, swapping or out of memory, or asks for mac-tidy stats, logs or its report, and when they type /mac-tidy.
 ---
 
 # mac-tidy
 
-The job is `~/mac-tidy/mac-tidy.sh`. launchd already runs it hourly from 12:00 to 18:00 (`run`) and every 5 minutes as a low-memory guard (`guard`), so only run it on request.
+The script is `mac-tidy.sh` in the repo this skill links into:
 
-Worker sessions started by the orchestrate skill run only `dry-run`; `run` and `guard --force` can restart Colima, which workers must not do. Any other session runs them when Jaffar asks.
+```sh
+MT="$(dirname "$(readlink ~/.claude/skills/mac-tidy)")/mac-tidy.sh"
+```
 
-1. Run `~/mac-tidy/mac-tidy.sh dry-run` and show Jaffar the `done:` and `kept:` lines in short.
-2. If he asked to clean up (not just to look), run `~/mac-tidy/mac-tidy.sh run`. For memory only (no worktrees), run `~/mac-tidy/mac-tidy.sh guard --force`.
-For "how is it doing" or stats, run `~/mac-tidy/mac-tidy.sh stats` (add a number of days, e.g. `stats 30`) and show the output.
+launchd already runs it on its schedule (`"$MT" config` shows it), so only act on request.
 
-3. Report what it freed and what it kept and why, from its output. The full history is in `~/Library/Logs/mac-tidy.log`.
+| The user wants | Run |
+|---|---|
+| to see what would be freed | `"$MT" dry-run` and summarise the `done:`, `flagged:` and `kept:` lines |
+| to free memory now | `"$MT" run`, or `"$MT" watch --force` for memory only (no worktrees) |
+| stats or "is it working" | `"$MT" stats` (today), `"$MT" stats 7`, `"$MT" stats 30` |
+| what happened in recent runs | `"$MT" log 5` |
+| a visual report | `"$MT" report` (opens an HTML dashboard in the browser) |
+| to change when it runs or its limits | edit `mac-tidy.conf` beside the script; `"$MT" config` shows the values in effect |
 
-What it never does, so don't work around it: remove a worktree with uncommitted changes, unpushed commits, an open PR or a live process in it; restart Colima while containers run or a `/tmp/*docker*.lock` is held; touch Docker volumes; kill Claude sessions. Settings (caps, thresholds, worktree roots) are in `~/mac-tidy/mac-tidy.conf`.
+Report what it freed, what it flagged with the suggested command, and what it kept and why. For flagged items, offer to run the suggested command only if the user asks; never close their apps or sessions yourself.
+
+Worker sessions started by an orchestrator run only `dry-run`, `stats` and `log`: `run` and `watch` can stop containers and restart Colima.
+
+What it never does, so don't work around it: stop anything used in the last `ACTIVE_WINDOW_MIN` minutes, anything started in a terminal, protected programs or containers, or any container while a `/tmp/*docker*.lock` is held; remove a worktree with uncommitted changes, unpushed commits, an open PR or a live process in it; touch Docker volumes or images.
