@@ -42,7 +42,12 @@ sample_due() { [ $((NOW - $(cat "$STATE/last-sample" 2>/dev/null || echo 0))) -g
 memory_low() {
   local p; p=$(mem_pressure)
   [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$p" -ge 4 ] ||
-    { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge $((WATCH_SWAP_GB * 1024)) ]; }
+    { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge $((WATCH_SWAP_GB * 1024)) ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
+}
+# Swap growth between the last two samples (sample_all records them).
+swap_growth_mb() {
+  local a b; a=$(cat "$STATE/swap-prev" 2>/dev/null) b=$(cat "$STATE/swap-now" 2>/dev/null)
+  [ -n "$a" ] && [ -n "$b" ] && echo $((b - a)) || echo 0
 }
 watch_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }
 digest_due() {
@@ -51,6 +56,6 @@ digest_due() {
   [ "$(cat "$STATE/last-digest" 2>/dev/null)" != "$(date -r "$NOW" +%F)" ]
 }
 describe_schedule() {
-  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free or %s GB swap under pressure' \
+  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free or swap over %s GB and growing under pressure' \
     "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT" "$WATCH_SWAP_GB"
 }

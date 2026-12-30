@@ -9,7 +9,9 @@ RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
 WATCH_EVERY_MIN=5             # how often memory and activity are sampled
 WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
 # macOS counts memory it can swap out as free, so "free %" can read 30%+ while the Mac thrashes. Swap is the real alarm.
-WATCH_SWAP_GB=6               # with memory pressure at warn or worse, this much swap in use starts a low-memory run
+WATCH_SWAP_GB=6               # with memory pressure at warn or worse, this much swap in use...
+WATCH_SWAP_GROWTH_MB=512      # ...and still growing this much between samples starts a low-memory run
+                              # (macOS gives swap back slowly, so a high but flat level alone isn't an emergency)
 WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
 DIGEST_AT="18:05"             # daily summary notification; "" = off
 
@@ -43,6 +45,7 @@ PANTSD_IDLE_MIN=30
 PANTSD_IDLE_MIN_WATCH=10
 PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
 PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
+PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
 PANTS_ORPHAN_MAX_H=2
 
 # Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
@@ -78,9 +81,9 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5; do
   case ${!v%%:*} in '' | *[!0-9]* | 0)
-    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number of minutes, using ${v#*:}" >&2
+    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
     printf -v "${v%%:*}" %s "${v#*:}" ;;
   esac
 done
@@ -90,12 +93,6 @@ LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
 LOG="$LOGDIR/mac-tidy.log"
 RUNS="$LOGDIR/runs.jsonl"
 mkdir -p "$STATE" "$LOGDIR"
-# The first version logged to ~/Library/Logs/mac-tidy.log and mac-tidy.launchd.log: fold them in once, oldest first.
-if [ -z "${MAC_TIDY_LOGDIR:-}" ]; then
-  for f in "$HOME/Library/Logs/mac-tidy.log:$LOG" "$HOME/Library/Logs/mac-tidy.launchd.log:$LOGDIR/launchd.log"; do
-    [ -f "${f%%:*}" ] && cat "${f%%:*}" >>"${f#*:}" && rm -f "${f%%:*}"
-  done
-fi
 
 # Bounded disk use: each log keeps 1 MB plus one older copy; run records keep HISTORY_DAYS (pruned in record_run).
 for f in "$LOG" "$LOGDIR/launchd.log"; do
@@ -179,7 +176,7 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 }
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
-swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v}'; }
+swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
 cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }

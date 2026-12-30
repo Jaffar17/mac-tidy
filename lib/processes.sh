@@ -8,6 +8,11 @@ ME=$(id -u)
 # awk test for a Pants client process (not pantsd): judged by the program, never by its arguments.
 PANTS_CLIENT='$6 !~ /^pantsd/ && ($6 ~ /^[^ ]*\/(native_client|pants|scie-pants)( |$)/ || $6 ~ /^[^ ]*\/python[0-9.]*( -[^ ]+)* ([^ ]*\/bin\/pants|[^ ]*pants\.pex|-m pants)( |$)/)'
 
+# Fresh check just before a kill: the snapshot can be a minute old by then.
+pantsd_busy_now() { # pantsd_busy_now <pid> <buildroot>
+  pgrep -P "$1" >/dev/null 2>&1 && return 0
+  [[ $(grep -E 'handling request|request completed' "$2/.pants.d/workdir/pants.log" 2>/dev/null | tail -1) == *"handling request"* ]]
+}
 tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
   local idle_min=$1 max=$2 pid et rss cmd root age line last ago busy nbusy=0 nlive extra
   : >"$TMP/pantsd-idle"
@@ -45,8 +50,9 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
   nlive=$((nbusy + $(wc -l <"$TMP/pantsd-idle")))
   extra=$((nlive - max))
   if [ "$extra" -gt 0 ]; then
-    sort -t'|' -k1,1nr "$TMP/pantsd-idle" | head -n "$extra" >"$TMP/pantsd-cap"
+    awk -F'|' -v floor=$((PANTSD_CAP_MIN_IDLE * 60)) '$1 >= floor' "$TMP/pantsd-idle" | sort -t'|' -k1,1nr | head -n "$extra" >"$TMP/pantsd-cap"
     while IFS='|' read -r ago pid rss root; do
+      if pantsd_busy_now "$pid" "$root"; then keep "pantsd $(basename "$root"): became busy"; continue; fi
       act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), idle $((ago / 60)) min; $nlive running, limit $max, $(mb "$rss") MB)" kill_gently "$pid" "pantsd"
     done <"$TMP/pantsd-cap"
   fi

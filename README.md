@@ -25,7 +25,7 @@ Then, for each thing using memory:
 launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front. Takes milliseconds.
-- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), or swap passes `WATCH_SWAP_GB` (6 GB) while macOS reports memory pressure, tidy straight away, at any time of day. (macOS counts swappable memory as free, so free % alone can look fine while the Mac thrashes.)
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), or swap is over `WATCH_SWAP_GB` (6 GB) and still growing while macOS reports memory pressure, tidy straight away, at any time of day. (macOS counts swappable memory as free, so free % alone can look fine while the Mac thrashes.)
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, including worktrees.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 

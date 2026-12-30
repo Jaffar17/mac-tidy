@@ -60,14 +60,15 @@ ok "a daemon name in a file argument doesn't make it a daemon" 'grep -q "^720|.*
 ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
 
 # Low memory: free %, critical pressure, or swap under pressure.
-WATCH_FREE_PCT=20 WATCH_SWAP_GB=6
+WATCH_FREE_PCT=20 WATCH_SWAP_GB=6 WATCH_SWAP_GROWTH_MB=512
 mem_free_pct() { echo "$F"; }; mem_pressure() { echo "$P"; }; swap_used_mb() { echo "$SW"; }
-lowmem() { F=$1 P=$2 SW=$3; memory_low; }
-ok "low at 15% free" 'lowmem 15 1 0'
-ok "not low at 33% free, normal pressure, no swap" '! lowmem 33 1 0'
-ok "low at 33% free with 14 GB swap under warn pressure (the 30 Dec freeze)" 'lowmem 33 2 14692'
-ok "not low with big swap but normal pressure" '! lowmem 33 1 14692'
-ok "low at critical pressure" 'lowmem 40 4 0'
+lowmem() { F=$1 P=$2 SW=$3; echo "$4" >"$STATE/swap-prev"; echo "$3" >"$STATE/swap-now"; memory_low; } # free pressure swap swap_before
+ok "low at 15% free" 'lowmem 15 1 0 0'
+ok "not low at 33% free, normal pressure, no swap" '! lowmem 33 1 0 0'
+ok "low at 33% free with swap climbing to 14 GB under warn pressure (the 30 Dec freeze)" 'lowmem 33 2 14692 13000'
+ok "not low with 14 GB swap that is flat (macOS returns swap slowly)" '! lowmem 33 2 14692 14600'
+ok "not low with growing swap but normal pressure" '! lowmem 33 1 14692 13000'
+ok "low at critical pressure" 'lowmem 40 4 0 0'
 
 # Colima counts host-side Docker work as busy, typed with or without a path.
 busy_re='^([^ ]*\/)?(docker|com\.docker\.cli|docker-buildx|docker-compose|nerdctl|pytest|native_client|go)( |$)'
@@ -76,4 +77,24 @@ for c in "docker pull postgres:16" "/opt/homebrew/bin/docker build ." "go test .
 done
 ok "not busy: godoc" '[ -z "$(echo "godoc -http" | awk -v r="$busy_re" "\$0 ~ r")" ]'
 grep -qF "$busy_re" "$REPO/lib/containers.sh" || { echo "FAIL busy pattern in containers.sh differs from the test"; fail=1; }
+# pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
+unset -f mem_free_pct mem_pressure swap_used_mb
+NOW=$(date +%s); DONE=(); KEPT=()
+pantsd_busy_now() { return 1; }
+P=""; for i in 1 2 3 4 5 6; do mkdir -p "$W/r$i/.pants.d/workdir"; done
+logat() { printf '%s [INFO] request completed\n' "$(date -r $((NOW - $2)) +%H:%M:%S)" >"$W/r$1/.pants.d/workdir/pants.log"; }
+logat 3 2400; logat 4 480; logat 5 120; logat 6 720
+{
+  for i in 1 2 3 4 5 6; do printf '10%s\t1\t03:00:00\t2097152\t\tpantsd [%s]\t501\t??\t0\tpantsd\t0\n' "$i" "$W/r$i"; done
+  printf '1101\t101\t00:10\t1024\t\t/usr/bin/python3 -m pytest\t501\t??\t0\tpython3\t0\n'
+  printf '1102\t102\t00:10\t1024\t\t/usr/bin/python3 -m pytest\t501\t??\t0\tpython3\t0\n'
+} >"$TMP/procs"
+PANTSD_CAP_MIN_IDLE=5 PANTS_ORPHAN_MAX_H=100
+tidy_pants 30 4
+stops=$(printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | grep -o 'stop pantsd 10[0-9]' | sort | tr '\n' ' ')
+ok "idle rule stops the one idle 40 min; limit 4 stops only the longest idle of the rest (12 min)" '[ "$stops" = "stop pantsd 103 stop pantsd 106 " ]'
+ok "busy daemons are never picked" '! printf "%s\n" "${DONE[@]}" | grep -qE "pantsd 10[12]"'
+DONE=(); tidy_pants 30 1
+stops=$(printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | grep -o 'stop pantsd 10[0-9]' | sort | tr '\n' ' ')
+ok "a daemon used in the last 5 min is kept even over the limit" '[ "$stops" = "stop pantsd 103 stop pantsd 104 stop pantsd 106 " ]'
 exit $fail
