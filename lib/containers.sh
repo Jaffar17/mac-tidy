@@ -161,13 +161,15 @@ tidy_colima() { # tidy_colima <profile> <factor>
     if [ $((NOW - since)) -ge 240 ]; then reasons+=("Docker not answering for $(((NOW - since) / 60)) min")
     else keep "Colima ($prof): Docker not answering; restart if still silent at the next check"; fi
   fi
-  local grow=0
-  if [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && { [ "$cpus" != "$COLIMA_CPU" ] || [ "$mem_b" != $((COLIMA_MEMORY * 1073741824)) ]; }; then
-    # Growing the VM while memory is tight would make things worse: wait for a calmer moment.
-    [ "$mem_b" -lt $((COLIMA_MEMORY * 1073741824)) ] && grow=1
-    if [ "$grow" = 1 ] && flag_zone; then keep "Colima ($prof) resize to ${COLIMA_MEMORY} GB postponed: memory is tight"
-    else reasons+=("cap ${cpus} CPU/$((mem_b / 1073741824)) GB -> ${COLIMA_CPU}/${COLIMA_MEMORY}"); fi
+  # Growing the VM while memory is tight would make things worse: hold the memory change (decided once).
+  local hold=0 smem=""
+  [ -n "$COLIMA_MEMORY" ] && [ -n "$mem_b" ] && [ "$mem_b" -lt $((COLIMA_MEMORY * 1073741824)) ] &&
+    { [ "$(mem_pressure)" -ge 2 ] || [ "$(swap_used_mb)" -ge "$(flag_swap_mb)" ] || flag_zone; } && hold=1
+  if [ "$hold" = 1 ]; then smem=$((mem_b / 1073741824)); else smem=$COLIMA_MEMORY; fi
+  if [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && [ -n "$mem_b" ] && { [ "$cpus" != "$COLIMA_CPU" ] || [ "$mem_b" != $((smem * 1073741824)) ]; }; then
+    reasons+=("cap ${cpus} CPU/$((mem_b / 1073741824)) GB -> ${COLIMA_CPU}/${smem}")
   fi
+  [ "$hold" = 1 ] && keep "Colima ($prof) growing to ${COLIMA_MEMORY} GB postponed: memory is tight"
   [ -n "$total" ] && [ $((avail * 100 / total)) -lt "$COLIMA_MIN_AVAIL_PCT" ] && reasons+=("VM $((avail * 100 / total))% free")
   [ -n "$up" ] && [ "$up" -gt $((COLIMA_MAX_UPTIME_H * 3600)) ] && reasons+=("up $((up / 3600)) h")
   [ "$factor" -gt 1 ] && [ "$vm_rss" -gt 1572864 ] && reasons+=("Mac low on memory, VM holds $((vm_rss / 1048576)) GB")
@@ -177,10 +179,9 @@ tidy_colima() { # tidy_colima <profile> <factor>
     if [ -n "$lock" ]; then keep "Colima ($prof) restart ($why) skipped: Docker tests hold $lock"; return; fi
     if [ -n "$busy" ]; then keep "Colima ($prof) restart ($why) skipped: in use by $busy"; return; fi
     local start=(colima start -p "$prof")
-    # Restarting for another reason while tight: keep the current size rather than grow it.
-    if [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && ! { [ "$grow" = 1 ] && flag_zone; }; then start+=(--cpu "$COLIMA_CPU" --memory "$COLIMA_MEMORY"); fi
+    [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && start+=(--cpu "$COLIMA_CPU" --memory "$smem")
     act colima "$(mb "$vm_rss")" "stop Colima ($prof): $why" with_timeout 180 colima stop -p "$prof"
-    act colima 0 "start Colima ($prof)${COLIMA_CPU:+ at $COLIMA_CPU CPU / $COLIMA_MEMORY GB}" with_timeout 300 "${start[@]}"
+    act colima 0 "start Colima ($prof)${COLIMA_CPU:+ at $COLIMA_CPU CPU / $smem GB}" with_timeout 300 "${start[@]}"
     if [ "$DRY" = 0 ]; then
       if dk info >/dev/null 2>&1; then rm -f "$STATE/docker-down-since.$prof"
       else notify "Colima did not come back" "Run: ${start[*]} (see $LOG)"; fi

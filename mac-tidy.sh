@@ -39,7 +39,8 @@ full_run() {
   snapshot_procs 0
   [ "$STEP_PROCESSES" = 1 ] && flag_heavy
   record_run
-  summary "mac-tidy"
+  [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-warn"
+  LEVEL=1 summary "mac-tidy"
 }
 
 memory_run() {
@@ -54,7 +55,8 @@ memory_run() {
   snapshot_procs 0
   flag_heavy
   record_run
-  summary "Mac low on memory"
+  [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-warn"
+  LEVEL=2 summary "Mac low on memory"
 }
 
 # Warning zone: nothing to clean, but tell the user what is heavy while there is still room to act.
@@ -62,11 +64,11 @@ warning_run() {
   take_lock || return 0
   [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-warn"
   FREE_BEFORE=$(mem_free_pct)
-  snapshot_procs 0
+  [ -s "$TMP/procs" ] || snapshot_procs 0   # tick may have taken one this minute
   sample_all
   flag_heavy
   RECORD_SKIP=1 record_run
-  WARN_ONLY_NEW=1 summary "Memory getting tight: swap $(( $(swap_used_mb) / 1024 )) GB"
+  LEVEL=1 WARN_ONLY_NEW=1 summary "Memory getting tight: swap $(( $(swap_used_mb) / 1024 )) GB"
   [ "${NEW_FLAGS:-0}" -gt 0 ] && record_run
   return 0
 }

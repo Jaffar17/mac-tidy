@@ -36,22 +36,27 @@ summary() { # prints the run and sends at most one notification
   n=$(wc -l <"$TMP/done" | tr -d ' ')
   log "$title: $n actions, ~${FREED_MB} MB freed, $(wc -l <"$TMP/flags" | tr -d ' ') flagged. Free memory now $(mem_free_pct)%."
   [ "$DRY" = 1 ] && return 0
-  # Flags notify once per FLAG_REPEAT_H each.
+  # A flag notifies again after FLAG_REPEAT_H, when things escalate (warning -> low memory), or when it grew by
+  # a quarter and at least 1 GB. flag-notified.tsv: name, time, level, MB.
+  local level=${LEVEL:-1} top
   touch "$STATE/flag-notified.tsv"
   while IFS=$'\t' read -r name mbs state _; do
-    last=$(awk -F'\t' -v n="$name" '$1==n{print $2}' "$STATE/flag-notified.tsv")
-    if [ -z "$last" ] || [ $((NOW - last)) -ge $((FLAG_REPEAT_H * 3600)) ]; then
-      count=$((count + 1))
-      new+="${new:+, }$name $(awk -v m="$mbs" 'BEGIN{printf (m>=1024 ? "%.1f GB" : "%d MB"), (m>=1024 ? m/1024 : m)}') ($state)"
-      { awk -F'\t' -v n="$name" '$1!=n' "$STATE/flag-notified.tsv"; printf '%s\t%s\n' "$name" "$NOW"; } >"$STATE/flag-notified.tsv.new"
+    if awk -F'\t' -v n="$name" -v now="$NOW" -v rep=$((FLAG_REPEAT_H * 3600)) -v lv="$level" -v mb="$mbs" '
+        $1==n {f=1; quiet = (now-$2 < rep) && (lv <= $3) && !(mb >= $4*1.25 && mb-$4 >= 1024)}
+        END {exit (f && quiet) ? 1 : 0}' "$STATE/flag-notified.tsv"; then
+      count=$((count + 1)); new+="${new:+, }$name"
+      { awk -F'\t' -v n="$name" '$1!=n' "$STATE/flag-notified.tsv"; printf '%s\t%s\t%s\t%s\n' "$name" "$NOW" "$level" "$mbs"; } >"$STATE/flag-notified.tsv.new"
       mv "$STATE/flag-notified.tsv.new" "$STATE/flag-notified.tsv"
     fi
   done <"$TMP/flags"
   NEW_FLAGS=$count
-  if [ "${WARN_ONLY_NEW:-0}" = 1 ]; then [ -n "$new" ] && notify "$title" "Heavy now: $new"; return 0; fi
-  if [ "$n" -gt 0 ] && [ -n "$new" ]; then notify "$title: freed ~${FREED_MB} MB" "Needs you: $new"
+  # The three heaviest, so the message always points at what matters most, not just what is new.
+  top=$(sort -t$'\t' -k2,2nr "$TMP/flags" | head -3 | awk -F'\t' '{printf "%s%s %s (%s)", (NR>1?", ":""), $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3}')
+  if [ "${WARN_ONLY_NEW:-0}" = 1 ]; then [ "$count" -gt 0 ] && notify "$title" "Heaviest: $top"; return 0; fi
+  if [ "$n" -gt 0 ] && [ -n "$top" ]; then notify "$title: freed ~${FREED_MB} MB" "Still heavy: $top"
   elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
-  elif [ -n "$new" ]; then notify "$title: needs you" "$new"; fi
+  elif [ "$level" -ge 2 ] && [ -n "$top" ]; then notify "$title: nothing it can free" "Heaviest: $top"
+  elif [ "$count" -gt 0 ]; then notify "$title: needs you" "Heaviest: $top"; fi
   return 0
 }
 
