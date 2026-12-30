@@ -161,8 +161,12 @@ tidy_colima() { # tidy_colima <profile> <factor>
     if [ $((NOW - since)) -ge 240 ]; then reasons+=("Docker not answering for $(((NOW - since) / 60)) min")
     else keep "Colima ($prof): Docker not answering; restart if still silent at the next check"; fi
   fi
+  local grow=0
   if [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && { [ "$cpus" != "$COLIMA_CPU" ] || [ "$mem_b" != $((COLIMA_MEMORY * 1073741824)) ]; }; then
-    reasons+=("cap ${cpus} CPU/$((mem_b / 1073741824)) GB -> ${COLIMA_CPU}/${COLIMA_MEMORY}")
+    # Growing the VM while memory is tight would make things worse: wait for a calmer moment.
+    [ "$mem_b" -lt $((COLIMA_MEMORY * 1073741824)) ] && grow=1
+    if [ "$grow" = 1 ] && flag_zone; then keep "Colima ($prof) resize to ${COLIMA_MEMORY} GB postponed: memory is tight"
+    else reasons+=("cap ${cpus} CPU/$((mem_b / 1073741824)) GB -> ${COLIMA_CPU}/${COLIMA_MEMORY}"); fi
   fi
   [ -n "$total" ] && [ $((avail * 100 / total)) -lt "$COLIMA_MIN_AVAIL_PCT" ] && reasons+=("VM $((avail * 100 / total))% free")
   [ -n "$up" ] && [ "$up" -gt $((COLIMA_MAX_UPTIME_H * 3600)) ] && reasons+=("up $((up / 3600)) h")
@@ -173,7 +177,8 @@ tidy_colima() { # tidy_colima <profile> <factor>
     if [ -n "$lock" ]; then keep "Colima ($prof) restart ($why) skipped: Docker tests hold $lock"; return; fi
     if [ -n "$busy" ]; then keep "Colima ($prof) restart ($why) skipped: in use by $busy"; return; fi
     local start=(colima start -p "$prof")
-    [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && start+=(--cpu "$COLIMA_CPU" --memory "$COLIMA_MEMORY")
+    # Restarting for another reason while tight: keep the current size rather than grow it.
+    if [ -n "$COLIMA_CPU" ] && [ -n "$COLIMA_MEMORY" ] && ! { [ "$grow" = 1 ] && flag_zone; }; then start+=(--cpu "$COLIMA_CPU" --memory "$COLIMA_MEMORY"); fi
     act colima "$(mb "$vm_rss")" "stop Colima ($prof): $why" with_timeout 180 colima stop -p "$prof"
     act colima 0 "start Colima ($prof)${COLIMA_CPU:+ at $COLIMA_CPU CPU / $COLIMA_MEMORY GB}" with_timeout 300 "${start[@]}"
     if [ "$DRY" = 0 ]; then

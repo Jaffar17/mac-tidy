@@ -33,7 +33,10 @@ APP_QUIT_MIN_MB=500         # and using at least this much
 # APP_NEVER_QUIT='Finder|Terminal|Slack|...'   # regex of app names; see lib/core.sh for the default list
 FLAG_APP_MB=2048            # tell you about an app (all its processes) above this
 FLAG_PROC_MB=1024           # or one process above this
-FLAG_ACTIVE_FREE_PCT=30     # apps you're using are only mentioned when free memory is at or below this
+# Warning zone: heavy things are flagged, apps in use and VMs/Spotlight included, with a notification
+FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this %,
+# FLAG_SWAP_GB=8            # or swap passes this (default: half your RAM),
+                            # or swap climbs fast under memory pressure
 PANTSD_MAX=3                # most Pants daemons running at once (each holds 2-5 GB); the longest idle go first,
                             # never one used in the last PANTSD_CAP_MIN_IDLE (5) minutes
 # PROTECT_PROCESSES='hc|tmux|...'              # program names never stopped

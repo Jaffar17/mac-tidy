@@ -69,6 +69,15 @@ ok "low at 33% free with swap climbing to 14 GB under warn pressure (the 30 Dec 
 ok "not low with 14 GB swap that is flat (macOS returns swap slowly)" '! lowmem 33 2 14692 14600'
 ok "not low with growing swap but normal pressure" '! lowmem 33 1 14692 13000'
 ok "low at critical pressure" 'lowmem 40 4 0 0'
+# Warning zone (flags, including apps in use) starts well before cleanup can no longer help.
+FLAG_ACTIVE_FREE_PCT=30 FLAG_SWAP_GB=8
+zone() { F=$1 P=$2 SW=$3; printf '%s %s\n%s %s\n' $((NOW - 240)) "$4" "$NOW" "$3" >"$STATE/swap.hist"; flag_zone; }
+ok "warn at 9 GB swap even with 35% free (the second 30 Dec crash)" 'zone 35 2 9166 9100'
+ok "warn on a fast swap climb below 8 GB" 'zone 40 2 5000 4000'
+ok "no warning at 45% free, 2 GB flat swap" '! zone 45 2 2000 2000'
+ok "warn at 30% free" 'zone 30 1 0 0'
+FLAG_SWAP_GB=""; ram_mb() { echo 16384; }
+ok "default swap line is half of RAM" '[ "$(flag_swap_mb)" = 8192 ]'
 
 # Colima counts host-side Docker work as busy, typed with or without a path.
 busy_re='^([^ ]*\/)?(docker|com\.docker\.cli|docker-buildx|docker-compose|nerdctl|pytest|native_client|go)( |$)'

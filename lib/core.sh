@@ -37,7 +37,10 @@ APP_QUIT_MIN_MB=500
 APP_NEVER_QUIT='Finder|Terminal|iTerm2|Ghostty|WezTerm|Alacritty|kitty|Warp|Herdr|Claude|Google Chrome|Safari|Firefox|Arc|Brave Browser|Microsoft Edge|Slack|Visual Studio Code|Code|Cursor|Windsurf|Zed|Xcode|PyCharm|GoLand|WebStorm|IntelliJ IDEA|DataGrip|Rider|CLion|Android Studio|zoom.us|Microsoft Teams|Docker|Docker Desktop|OrbStack|Rancher Desktop|Podman Desktop|1Password|Mail|Calendar|Messages|Notes|System Settings|Tailscale|Tunnelblick|Viscosity|WireGuard|GlobalProtect|Cisco Secure Client|NordVPN|ExpressVPN|Proton VPN|Little Snitch|LuLu|UTM|Parallels Desktop|VMware Fusion|VirtualBox|Simulator|LM Studio|Ollama|OBS|Postman|Insomnia|Bruno|TablePlus|DBeaver|Sequel Ace|Beekeeper Studio|Sublime Text|Nova|BBEdit|Obsidian|Spotify|Music|Podcasts|QuickTime Player|Screen Sharing|Microsoft Remote Desktop|Windows App|Figma|Keynote|Pages|Numbers|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Microsoft Outlook|Discord|WhatsApp|Telegram|Signal|Linear|Notion'
 FLAG_APP_MB=2048              # flag an app (all its processes) above this
 FLAG_PROC_MB=1024             # flag a single process above this
-FLAG_ACTIVE_FREE_PCT=30       # flag apps you're using only when free memory is at or below this
+# Warning zone: heavy things are flagged, including ones in use, well before the Mac stalls. Any of these starts it:
+FLAG_ACTIVE_FREE_PCT=30       # free memory at or below this %
+FLAG_SWAP_GB=""               # swap at or above this; empty = half the Mac's RAM (a 16 GB Mac froze at 14-16 GB)
+                              # ...or swap growing WATCH_SWAP_GROWTH_MB in WATCH_EVERY_MIN with pressure at warn
 FLAG_REPEAT_H=3               # don't notify about the same thing more often
 # Program names (basename) never stopped, whatever their size.
 PROTECT_PROCESSES='hc|hc-.*|herdr.*|tmux|screen|mosh-server|ssh|ssh:|sshd|ssh-agent|autossh|gpg-agent|colima|limactl|vfkit|krunkit|gvproxy|qemu-system-.*|com\.docker\..*|docker|dockerd|containerd|orbstack|OrbStack Helper|podman|Tailscale|tailscaled|launchd|mac-tidy\.sh|bash|zsh|sh|fish|login'
@@ -176,6 +179,8 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 }
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
+ram_mb() { echo $(($(sysctl -n hw.memsize) / 1048576)); }
+flag_swap_mb() { if [ -n "$FLAG_SWAP_GB" ]; then echo $((FLAG_SWAP_GB * 1024)); else echo $(($(ram_mb) / 2)); fi; }
 swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
