@@ -10,6 +10,7 @@ WATCH_EVERY_MIN=5           # how often memory and activity are checked (cheap)
 WATCH_FREE_PCT=20           # at or below this % free memory, tidy right away, any time of day
 WATCH_COOLDOWN_MIN=15       # at most one low-memory tidy this often
 DIGEST_AT="18:05"           # daily summary notification ("" = off)
+HISTORY_DAYS=90             # days of run history kept for stats and the report
 
 # ---- What it looks after (1 = on, 0 = off) ----
 STEP_PROCESSES=1            # idle background processes, idle apps, heavy-app flags

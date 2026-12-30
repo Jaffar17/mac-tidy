@@ -3,8 +3,14 @@
 
 FREE_BEFORE=0
 
+prune_runs() { # drop records older than HISTORY_DAYS; checks only the first line, so it costs nothing most runs
+  local first; first=$(head -1 "$RUNS" 2>/dev/null | jq -r '.epoch // empty' 2>/dev/null)
+  [ -n "$first" ] && [ "$first" -lt $((NOW - HISTORY_DAYS * 86400)) ] || return 0
+  jq -c --argjson s $((NOW - HISTORY_DAYS * 86400)) 'select(.epoch >= $s)' "$RUNS" >"$RUNS.new" 2>/dev/null && mv "$RUNS.new" "$RUNS"
+}
 record_run() {
   local free_after freed
+  prune_runs
   free_after=$(mem_free_pct)
   printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | sed '/^$/d' >"$TMP/done"
   printf '%s\n' "${KEPT[@]+"${KEPT[@]}"}" | sed '/^$/d' >"$TMP/kept"

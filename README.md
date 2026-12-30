@@ -43,7 +43,7 @@ Out of the box it only stops what restarts by itself (build daemons, testcontain
 ./mac-tidy.sh config           # every setting in effect
 ```
 
-Every run appends one JSON record to `~/Library/Logs/mac-tidy/runs.jsonl`; `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. Notifications come from a small `mac-tidy` helper app that is built on first use in `~/Library/Application Support/mac-tidy/`; clicking one opens the report.
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90); `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. Notifications come from a small `mac-tidy` helper app that is built on first use in `~/Library/Application Support/mac-tidy/`; clicking one opens the report.
 
 In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
 

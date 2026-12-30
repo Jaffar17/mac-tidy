@@ -57,6 +57,9 @@ COLIMA_MAX_UPTIME_H=24
 COLIMA_MIN_AVAIL_PCT=25
 COLIMA_IGNORE_CONTAINERS="portainer"
 
+# History
+HISTORY_DAYS=90               # run records kept for stats and the report (about 1-2 KB per run)
+
 # Worktrees
 WORKTREE_ROOTS=()
 PR_GRACE_H=24
@@ -86,10 +89,10 @@ mkdir -p "$STATE" "$LOGDIR"
 # The first version logged to ~/Library/Logs/mac-tidy.log.
 [ -z "${MAC_TIDY_LOGDIR:-}" ] && [ -f "$HOME/Library/Logs/mac-tidy.log" ] && [ ! -f "$LOG" ] && mv "$HOME/Library/Logs/mac-tidy.log" "$LOG"
 
+# Bounded disk use: each log keeps 1 MB plus one older copy; run records keep HISTORY_DAYS (pruned in record_run).
 for f in "$LOG" "$LOGDIR/launchd.log"; do
-  [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 5242880 ] && mv "$f" "$f.1"
+  [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 1048576 ] && mv "$f" "$f.1"
 done
-[ -f "$RUNS" ] && [ "$(stat -f %z "$RUNS")" -gt 10485760 ] && { tail -n 20000 "$RUNS" >"$RUNS.new" && mv "$RUNS.new" "$RUNS"; }
 
 NOW=${MAC_TIDY_NOW:-$(date +%s)} # tests pin the clock
 DRY=0
