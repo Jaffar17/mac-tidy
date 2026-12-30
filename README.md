@@ -44,3 +44,7 @@ cd ~/mac-tidy
 `./mac-tidy.sh stats [days]` sums up what it did (default: last 7 days) and shows the Mac's state now: free memory, pantsd, worktrees, Colima, whether the agents are loaded. Log: `~/Library/Logs/mac-tidy.log`. A macOS notification appears whenever a run freed something.
 
 Needs: macOS `/bin/bash` 3.2, `jq`, `gh` (logged in), `colima` and `docker` for the Colima step.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR.
