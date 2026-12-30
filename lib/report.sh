@@ -17,7 +17,7 @@ record_run() {
   printf '%s\n' "${FLAGS[@]+"${FLAGS[@]}"}" | sed '/^$/d' >"$TMP/flags"
   freed=$(awk -F'\t' '{s+=$3} END{print s+0}' "$TMP/done")
   FREED_MB=$freed
-  [ "$DRY" = 1 ] && return 0
+  [ "$DRY" = 1 ] || [ "${RECORD_SKIP:-0}" = 1 ] && return 0
   jq -nc --arg ts "$(date -r "$NOW" +%FT%T%z)" --argjson epoch "$NOW" --arg trigger "$TRIGGER" \
     --argjson fb "${FREE_BEFORE:-0}" --argjson fa "$free_after" --argjson freed "$freed" \
     --rawfile d "$TMP/done" --rawfile k "$TMP/kept" --rawfile f "$TMP/flags" '
@@ -29,7 +29,7 @@ record_run() {
 }
 
 summary() { # prints the run and sends at most one notification
-  local title=$1 d k f n new="" name mbs state last
+  local title=$1 d k f n new="" name mbs state last count=0
   while IFS=$'\t' read -r _ d _; do echo "  done:    $d"; done <"$TMP/done"
   while IFS= read -r k; do echo "  kept:    $k"; done <"$TMP/kept"
   while IFS=$'\t' read -r name mbs state _; do echo "  flagged: $name ${mbs} MB ($state)"; done <"$TMP/flags"
@@ -41,11 +41,14 @@ summary() { # prints the run and sends at most one notification
   while IFS=$'\t' read -r name mbs state _; do
     last=$(awk -F'\t' -v n="$name" '$1==n{print $2}' "$STATE/flag-notified.tsv")
     if [ -z "$last" ] || [ $((NOW - last)) -ge $((FLAG_REPEAT_H * 3600)) ]; then
+      count=$((count + 1))
       new+="${new:+, }$name $(awk -v m="$mbs" 'BEGIN{printf (m>=1024 ? "%.1f GB" : "%d MB"), (m>=1024 ? m/1024 : m)}') ($state)"
       { awk -F'\t' -v n="$name" '$1!=n' "$STATE/flag-notified.tsv"; printf '%s\t%s\n' "$name" "$NOW"; } >"$STATE/flag-notified.tsv.new"
       mv "$STATE/flag-notified.tsv.new" "$STATE/flag-notified.tsv"
     fi
   done <"$TMP/flags"
+  NEW_FLAGS=$count
+  if [ "${WARN_ONLY_NEW:-0}" = 1 ]; then [ -n "$new" ] && notify "$title" "Heavy now: $new"; return 0; fi
   if [ "$n" -gt 0 ] && [ -n "$new" ]; then notify "$title: freed ~${FREED_MB} MB" "Needs you: $new"
   elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
   elif [ -n "$new" ]; then notify "$title: needs you" "$new"; fi
@@ -70,7 +73,7 @@ stats() {
     def cnt(c): [.[].done[] | select(.cat == c)] | length;
     def sum(c): [.[].done[] | select(.cat == c) | .mb] | add // 0;
     if length == 0 then "  no runs yet" else
-    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory")] | length) low memory, \([.[] | select(.trigger=="manual")] | length) manual)",
+    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory")] | length) low memory, \([.[] | select(.trigger=="warning")] | length) warnings, \([.[] | select(.trigger=="manual")] | length) manual)",
     "  memory freed       \([.[].freed_mb] | add | gb)",
     "  processes stopped  \(cnt("pantsd") + cnt("process")) (\(sum("pantsd") + sum("process") | gb))",
     "  apps quit          \(cnt("app")) (\(sum("app") | gb))",
