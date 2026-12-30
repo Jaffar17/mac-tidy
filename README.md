@@ -13,7 +13,7 @@ Then, for each thing using memory:
 
 | What | Done automatically | Never touched |
 |---|---|---|
-| Idle `pantsd` and detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
+| `pantsd`: idle ones, and the longest idle beyond `PANTSD_MAX` (3) running at once; detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
 | Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
 | Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large (an app with unsaved work asks first, so nothing is lost) | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools...) |
 | Heavy apps and process groups | flagged above `FLAG_APP_MB` / `FLAG_PROC_MB`, with a suggested command; ones you're using only when memory is tight | — |
@@ -25,7 +25,7 @@ Then, for each thing using memory:
 launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front. Takes milliseconds.
-- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), tidy straight away, at any time of day.
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), or swap passes `WATCH_SWAP_GB` (6 GB) while macOS reports memory pressure, tidy straight away, at any time of day. (macOS counts swappable memory as free, so free % alone can look fine while the Mac thrashes.)
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, including worktrees.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 

@@ -8,6 +8,8 @@ RUN_WINDOW="12:00-18:00"      # HH:MM-HH:MM, may cross midnight; "" = any time
 RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
 WATCH_EVERY_MIN=5             # how often memory and activity are sampled
 WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
+# macOS counts memory it can swap out as free, so "free %" can read 30%+ while the Mac thrashes. Swap is the real alarm.
+WATCH_SWAP_GB=6               # with memory pressure at warn or worse, this much swap in use starts a low-memory run
 WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
 DIGEST_AT="18:05"             # daily summary notification; "" = off
 
@@ -39,6 +41,8 @@ FLAG_REPEAT_H=3               # don't notify about the same thing more often
 PROTECT_PROCESSES='hc|hc-.*|herdr.*|tmux|screen|mosh-server|ssh|ssh:|sshd|ssh-agent|autossh|gpg-agent|colima|limactl|vfkit|krunkit|gvproxy|qemu-system-.*|com\.docker\..*|docker|dockerd|containerd|orbstack|OrbStack Helper|podman|Tailscale|tailscaled|launchd|mac-tidy\.sh|bash|zsh|sh|fish|login'
 PANTSD_IDLE_MIN=30
 PANTSD_IDLE_MIN_WATCH=10
+PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
+PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
 PANTS_ORPHAN_MAX_H=2
 
 # Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
@@ -86,8 +90,12 @@ LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
 LOG="$LOGDIR/mac-tidy.log"
 RUNS="$LOGDIR/runs.jsonl"
 mkdir -p "$STATE" "$LOGDIR"
-# The first version logged to ~/Library/Logs/mac-tidy.log.
-[ -z "${MAC_TIDY_LOGDIR:-}" ] && [ -f "$HOME/Library/Logs/mac-tidy.log" ] && [ ! -f "$LOG" ] && mv "$HOME/Library/Logs/mac-tidy.log" "$LOG"
+# The first version logged to ~/Library/Logs/mac-tidy.log and mac-tidy.launchd.log: fold them in once, oldest first.
+if [ -z "${MAC_TIDY_LOGDIR:-}" ]; then
+  for f in "$HOME/Library/Logs/mac-tidy.log:$LOG" "$HOME/Library/Logs/mac-tidy.launchd.log:$LOGDIR/launchd.log"; do
+    [ -f "${f%%:*}" ] && cat "${f%%:*}" >>"${f#*:}" && rm -f "${f%%:*}"
+  done
+fi
 
 # Bounded disk use: each log keeps 1 MB plus one older copy; run records keep HISTORY_DAYS (pruned in record_run).
 for f in "$LOG" "$LOGDIR/launchd.log"; do
@@ -171,6 +179,7 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 }
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
+swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
 cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }

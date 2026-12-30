@@ -39,7 +39,11 @@ run_due() { local s; s=$(run_slot); [ -n "$s" ] && [ "$s" != "$(cat "$STATE/last
 mark_run_slot() { run_slot >"$STATE/last-slot"; }
 
 sample_due() { [ $((NOW - $(cat "$STATE/last-sample" 2>/dev/null || echo 0))) -ge $((WATCH_EVERY_MIN * 60 - 10)) ]; }
-memory_low() { [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$(mem_pressure)" -ge 4 ]; }
+memory_low() {
+  local p; p=$(mem_pressure)
+  [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$p" -ge 4 ] ||
+    { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge $((WATCH_SWAP_GB * 1024)) ]; }
+}
 watch_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }
 digest_due() {
   [ -n "$DIGEST_AT" ] || return 1
@@ -47,6 +51,6 @@ digest_due() {
   [ "$(cat "$STATE/last-digest" 2>/dev/null)" != "$(date -r "$NOW" +%F)" ]
 }
 describe_schedule() {
-  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free' \
-    "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT"
+  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free or %s GB swap under pressure' \
+    "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT" "$WATCH_SWAP_GB"
 }

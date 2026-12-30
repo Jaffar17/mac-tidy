@@ -59,6 +59,16 @@ ok "a daemon name in an output path doesn't make it a daemon" 'grep -q "^710|.*|
 ok "a daemon name in a file argument doesn't make it a daemon" 'grep -q "^720|.*|orphan|" "$TMP/bg"'
 ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
 
+# Low memory: free %, critical pressure, or swap under pressure.
+WATCH_FREE_PCT=20 WATCH_SWAP_GB=6
+mem_free_pct() { echo "$F"; }; mem_pressure() { echo "$P"; }; swap_used_mb() { echo "$SW"; }
+lowmem() { F=$1 P=$2 SW=$3; memory_low; }
+ok "low at 15% free" 'lowmem 15 1 0'
+ok "not low at 33% free, normal pressure, no swap" '! lowmem 33 1 0'
+ok "low at 33% free with 14 GB swap under warn pressure (the 30 Dec freeze)" 'lowmem 33 2 14692'
+ok "not low with big swap but normal pressure" '! lowmem 33 1 14692'
+ok "low at critical pressure" 'lowmem 40 4 0'
+
 # Colima counts host-side Docker work as busy, typed with or without a path.
 busy_re='^([^ ]*\/)?(docker|com\.docker\.cli|docker-buildx|docker-compose|nerdctl|pytest|native_client|go)( |$)'
 for c in "docker pull postgres:16" "/opt/homebrew/bin/docker build ." "go test ./..." "docker-compose up"; do
