@@ -33,7 +33,7 @@ install() {
     launchctl bootout "$DOMAIN/$label" 2>/dev/null && echo "unloaded old $label"
     rm -f "$AGENTS/$label.plist"
   done
-  launchctl bootout "$DOMAIN/local.mac-tidy" 2>/dev/null
+  launchctl bootout "$DOMAIN/local.mac-tidy" 2>/dev/null || true
   # The first version's logs, now that nothing writes to them.
   local old new
   for old in mac-tidy.log mac-tidy.launchd.log; do
