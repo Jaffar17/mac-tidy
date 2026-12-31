@@ -27,3 +27,13 @@ Report what it freed, what it flagged with the suggested command, and what it ke
 Worker sessions started by an orchestrator run only `dry-run`, `stats` and `log`: `run` and `watch` can stop containers and restart Colima.
 
 What it never does, so don't work around it: stop anything used in the last `ACTIVE_WINDOW_MIN` minutes, anything started in a terminal, protected programs or containers, or any container while a `/tmp/*docker*.lock` is held; remove a worktree with uncommitted changes, unpushed commits, an open PR or a live process in it; touch Docker volumes or images.
+
+## When the gate holds a command
+
+mac-tidy's Claude Code gate (`claude-gate.sh`, a `PreToolUse` hook) makes heavy commands (Docker, Pants checks, tests) wait in a queue shared by all sessions until the Mac has room. If a command comes back with "mac-tidy: this needs memory the Mac does not have yet", do not stop or ask the user and do not work around it:
+
+```sh
+bash "$(dirname "$(readlink ~/.claude/skills/mac-tidy)")/claude-gate.sh" --wait   # returns as soon as there is room
+```
+
+Then rerun the same command; repeat if it says there is still no room. `claude-gate.sh --jobs` lists the jobs it is waiting on.
