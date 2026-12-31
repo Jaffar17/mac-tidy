@@ -166,6 +166,14 @@ EOF
 jobs=$(MAC_TIDY_GATE_PS=$TMP/ps bash "$REPO/claude-gate.sh" --jobs 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
 ok "gate counts each session's pytest once and a busy pantsd, never wrappers or idle pantsd" '[ "$jobs" = "101 112 200 " ]'
 
+# Close commands for flagged items.
+ok "quit command for an app" '[ "$(quit_cmd "Google Chrome")" = "osascript -e '"'"'quit app \"Google Chrome\"'"'"'" ]'
+ok "stop command for a Colima profile" '[ "$(runtime_stop_cmd "Colima (work)")" = "colima stop -p work" ]'
+ok "stop command for Docker Desktop quits the app" '[[ $(runtime_stop_cmd "Docker Desktop") == *"quit app \"Docker\""* ]]'
+NOW=$(date +%s); printf 'Chrome\t5000\tidle\tquit it\techo closed-1\n' >"$STATE/recommendations.tsv"
+ok "close runs nothing without a terminal unless --yes" '[[ $(close_cmd 1 </dev/null) == *"--yes"* ]]'
+ok "close --yes runs the chosen command" '[[ $(close_cmd 1 --yes </dev/null) == *"closed Chrome"* ]]'
+
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
 unset -f mem_free_pct mem_pressure swap_used_mb
 NOW=$(date +%s); DONE=(); KEPT=()

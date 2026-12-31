@@ -25,7 +25,7 @@ record_run() {
     {ts: $ts, epoch: $epoch, trigger: $trigger, free_before: $fb, free_after: $fa, freed_mb: $freed,
      done: ($d | lines | map(split("\t") | {cat: .[0], what: .[1], mb: ((.[2] // "0") | tonumber? // 0)})),
      kept: ($k | lines),
-     flagged: ($f | lines | map(split("\t") | {name: .[0], mb: ((.[1] // "0") | tonumber? // 0), state: .[2], hint: (.[3] // "")}))}' >>"$RUNS"
+     flagged: ($f | lines | map(split("\t") | {name: .[0], mb: ((.[1] // "0") | tonumber? // 0), state: .[2], hint: (.[3] // ""), cmd: (.[4] // "")}))}' >>"$RUNS"
 }
 
 summary() { # prints the run and sends at most one notification
@@ -90,6 +90,10 @@ stats() {
     "  worktrees removed  \(cnt("worktree")) (\(cnt("branch")) merged branches deleted)",
     "  last run           \(last | .ts[0:16] | sub("T"; " ")) \(last.trigger), freed \(last.freed_mb | gb)",
     (if (last.flagged | length) > 0 then "\nneeds you (from the last run)", (last.flagged[] | "  \(.name)  \(.mb | gb)  \(.state)\n      \(.hint)") else empty end),
+    (if ([last.flagged[] | select((.cmd // "") != "")] | length) > 0 then
+      "\nrecommended to close (mac-tidy.sh close picks them up fresh, runs the ones you choose, or hands them to Claude)",
+      ([last.flagged[] | select((.cmd // "") != "")] | to_entries[] | "  \(.key + 1). \(.value.name)  \(.value.mb | gb)  (\(.value.state))\n       \(.value.cmd)")
+     else empty end),
     (if ([last.kept[] | select(test("Colima"))] | length) > 0 then "\nColima: " + ([last.kept[] | select(test("Colima"))][0]) else empty end)
     end' <<<"$json"
   echo
@@ -130,4 +134,72 @@ report() { # writes an HTML dashboard of the last 30 days and opens it
   awk -v f="$data" '/__DATA__/ {while ((getline l < f) > 0) print l; next} {print}' "$REPO/report/template.html" >"$out"
   echo "$out"
   [ "${1:-}" = --no-open ] || open "$out"
+}
+
+# ---------- close: recommendations you act on ----------
+# Each heavy or idle item mac-tidy would leave to you, with the command that closes it. Collected fresh (a dry
+# run of the process and container steps), numbered, and kept for 10 minutes so the numbers stay put.
+collect_recommendations() {
+  local real_state=$STATE
+  DRY=1; cp -R "$STATE" "$TMP/state" 2>/dev/null; rm -rf "$TMP/state/run.lock"; STATE=$TMP/state
+  FLAGS=(); snapshot_procs 0; sample_all
+  [ "$STEP_PROCESSES" = 1 ] && { tidy_background 1; tidy_apps 1; } >/dev/null 2>&1
+  [ "$STEP_CONTAINERS" = 1 ] && tidy_containers 1 >/dev/null 2>&1
+  FLAG_ALL=1 flag_heavy
+  STATE=$real_state
+  printf '%s\n' "${FLAGS[@]+"${FLAGS[@]}"}" | awk -F'\t' '$5!="" && !seen[$1]++' | sort -t$'\t' -k2,2nr >"$STATE/recommendations.tsv"
+  printf '%s\n' "${FLAGS[@]+"${FLAGS[@]}"}" | awk -F'\t' 'NF && $5=="" && !seen[$1]++' | sort -t$'\t' -k2,2nr >"$STATE/recommendations-manual.tsv"
+}
+
+print_recommendations() {
+  awk -F'\t' '{printf "%2d. %s  %s  (%s)\n    %s\n    $ %s\n", NR, $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4, $5}' "$STATE/recommendations.tsv"
+}
+claude_prompt() {
+  echo "mac-tidy found these using memory on my Mac, each with the command that closes it:"
+  awk -F'\t' '{printf "%d. %s, %s (%s): %s\n   command: %s\n", NR, $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4, $5}' "$STATE/recommendations.tsv"
+  [ -s "$STATE/recommendations-manual.tsv" ] && { echo "Also heavy, with no safe command:"; awk -F'\t' '{printf "- %s, %s (%s): %s\n", $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4}' "$STATE/recommendations-manual.tsv"; }
+  echo
+  echo "Free memory by closing the ones that are safe to close. Before each, check it is not doing work I need right now (a running build or test, unsaved work, a session I'm using); ask me about anything you're unsure of, and about any app I'm using. Then run the commands, and tell me what you closed and how much memory it freed."
+}
+close_cmd() { # close | close <n>... | close all | close --claude | close --copy   (add --yes to skip the question)
+  local yes=0 a picks=() mode=list n line
+  for a in "$@"; do case $a in --yes | -y) yes=1 ;; --claude) mode=claude ;; --copy) mode=copy ;; all) mode=run; picks=(all) ;; [0-9]*) mode=run; picks+=("$a") ;; esac; done
+  local f=$STATE/recommendations.tsv
+  if [ "$mode" = run ]; then
+    [ -s "$f" ] && [ $((NOW - $(stat -f %m "$f"))) -lt 600 ] || { echo "List them first: mac-tidy.sh close (the list is kept for 10 minutes)"; return 1; }
+  else
+    echo "Looking at what is using memory..." >&2; collect_recommendations
+  fi
+  [ -s "$f" ] || [ -s "$STATE/recommendations-manual.tsv" ] || { echo "Nothing to close: nothing idle or heavy right now."; return 0; }
+  case $mode in
+    list)
+      echo "Recommended to close:"; echo; print_recommendations; echo
+      if [ -s "$STATE/recommendations-manual.tsv" ]; then
+        echo "Also heavy, to close yourself (no safe command):"
+        awk -F'\t' '{printf "  - %s  %s  (%s): %s\n", $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4}' "$STATE/recommendations-manual.tsv"; echo
+      fi
+      echo "Run some:    mac-tidy.sh close 1 3     (or: close all)"
+      echo "Ask Claude:  mac-tidy.sh close --claude   (opens a Claude Code session that checks each one and closes what is safe)"
+      echo "Copy:        mac-tidy.sh close --copy     (puts the list and commands on the clipboard, ready to paste into any Claude session)" ;;
+    copy) claude_prompt | pbcopy; echo "Copied $(wc -l <"$f" | tr -d ' ') recommendations; paste them into a Claude session." ;;
+    claude)
+      if command -v claude >/dev/null; then exec claude "$(claude_prompt)"; fi
+      claude_prompt | pbcopy; echo "Claude Code isn't on PATH; the recommendations are on the clipboard to paste into a session." ;;
+    run)
+      [ "${picks[0]}" = all ] && picks=($(seq 1 "$(wc -l <"$f")"))
+      for n in "${picks[@]}"; do
+        line=$(sed -n "${n}p" "$f"); [ -n "$line" ] || { echo "no item $n"; continue; }
+        echo "$n. $(cut -f1 <<<"$line"):  $(cut -f5 <<<"$line")"
+      done
+      if [ "$yes" = 0 ]; then
+        [ -t 0 ] || { echo "Add --yes to run these without a terminal."; return 1; }
+        read -r -p "Run these? [y/N] " a; [[ $a == [yY]* ]] || { echo "Nothing run."; return 0; }
+      fi
+      for n in "${picks[@]}"; do
+        line=$(sed -n "${n}p" "$f"); [ -n "$line" ] || continue
+        TRIGGER=manual log "close: $(cut -f1 <<<"$line"): $(cut -f5 <<<"$line")"
+        bash -c "$(cut -f5 <<<"$line")" && echo "closed $(cut -f1 <<<"$line")" || echo "could not close $(cut -f1 <<<"$line")"
+      done
+      rm -f "$f" ;;
+  esac
 }

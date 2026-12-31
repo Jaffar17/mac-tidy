@@ -182,7 +182,8 @@ act() { # act <category> <MB freed> <description> <command...>: runs it unless d
   log "failed: $what"; KEPT+=("failed: $what"); return 1
 }
 keep() { KEPT+=("$*"); }
-flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"); }
+flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"$'\t'"${5:-}"); } # flag <what> <MB> <state> <hint> [command that closes it]
+quit_cmd() { printf "osascript -e 'quit app \"%s\"'" "$1"; }
 kill_gently() { # kill_gently <pid> [command it must still be running]
   local pid=$1 want=${2:-} i now
   if [ -n "$want" ]; then

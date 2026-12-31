@@ -6,6 +6,15 @@
 SOCK=""
 dk() { DOCKER_HOST="unix://$SOCK" with_timeout 30 docker "$@"; }
 
+runtime_stop_cmd() { # the command that stops a runtime's VM
+  case $1 in
+    "Docker Desktop") quit_cmd Docker ;;
+    "Rancher Desktop") quit_cmd "Rancher Desktop" ;;
+    OrbStack) echo "orb stop" ;;
+    Podman) echo "podman machine stop" ;;
+    Colima*) p=${1#Colima (}; echo "colima stop -p ${p%)}" ;;
+  esac
+}
 discover_runtimes() { # name<TAB>socket, one per runtime (duplicates by inode dropped)
   local s
   command -v docker >/dev/null || return 0
@@ -106,7 +115,8 @@ tidy_containers() { # tidy_containers <factor>
         act container "$mem" "stop container $cname on $name (idle $((idle / 60)) min, $mem MB; docker start $cname brings it back)" dk stop -t 30 "$id" &&
           running=$((running - 1))
       else
-        flag "container $cname" "$mem" "idle $((idle / 60)) min on $name" "docker stop $cname"
+        local dcmd="docker stop $cname"; [ "$name" = "Docker Desktop" ] || dcmd="DOCKER_HOST=unix://$SOCK docker stop $cname"
+        flag "container $cname" "$mem" "idle $((idle / 60)) min on $name" "stop it; docker start $cname brings it back" "$dcmd"
       fi
     done <"$TMP/running"
 
@@ -117,7 +127,7 @@ tidy_containers() { # tidy_containers <factor>
       case $name in
         Colima*) ;; # restarted below when needed
         *) [ $((NOW - since)) -ge $((RUNTIME_IDLE_FLAG_H * 3600)) ] &&
-          flag "$name" 0 "running with no containers for $(((NOW - since) / 3600)) h" "quit $name to free its VM's memory" ;;
+          flag "$name" 0 "running with no containers for $(((NOW - since) / 3600)) h" "quit $name to free its VM's memory" "$(runtime_stop_cmd "$name")" ;;
       esac
     else since=""; fi
     if [ "$DRY" = 0 ]; then
