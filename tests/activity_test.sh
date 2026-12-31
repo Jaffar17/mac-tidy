@@ -104,6 +104,15 @@ NOW=$((NOW + 4 * 3600)); flags $'Chrome\t7000\tin use\th'
 say 1 1; ok "after FLAG_REPEAT_H it notifies again" '[ -n "$SENT" ]'
 DRY=1
 
+# Claude Code gate: which commands wait for room.
+heavy() { grep -qE "$GATE_HEAVY" <<<"$1"; }
+for c in 'pants test src/python::' 'cd x && pants check ::' 'docker compose up -d' 'docker run --rm img' 'docker build .' 'colima start -p default' 'pytest -n 10' 'go test ./...' 'make test-run TEST=.' 'podman run img'; do
+  ok "gate holds: $c" "heavy '$c'"
+done
+for c in 'docker ps' 'docker logs x' 'git status' 'gh run list' 'ls -la' 'colima list' 'docker stop x'; do
+  ok "gate passes: $c" "! heavy '$c'"
+done
+
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
 unset -f mem_free_pct mem_pressure swap_used_mb
 NOW=$(date +%s); DONE=(); KEPT=()

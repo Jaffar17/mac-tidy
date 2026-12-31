@@ -10,6 +10,19 @@ AGENTS=$HOME/Library/LaunchAgents
 SKILL=$HOME/.claude/skills/mac-tidy
 DOMAIN=gui/$(id -u)
 RETIRED="local.mac-tidy-guard"
+CLAUDE_SETTINGS=$HOME/.claude/settings.json
+
+# The Claude Code gate: a PreToolUse hook on Bash. Any earlier mac-tidy gate entry is replaced, nothing else touched.
+claude_gate() { # claude_gate add|remove
+  [ -f "$CLAUDE_SETTINGS" ] || { [ "$1" = add ] && echo '{}' >"$CLAUDE_SETTINGS" || return 0; }
+  local hook="bash \"$REPO/claude-gate.sh\"" tmp; tmp=$(mktemp)
+  jq --arg cmd "$hook" --arg mode "$1" '
+    .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | .hooks |= map(select((.command // "") | contains("claude-gate.sh") | not)) | select(.hooks | length > 0)]
+      + (if $mode == "add" then [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 300}]}] else [] end))
+    | if (.hooks.PreToolUse | length) == 0 then del(.hooks.PreToolUse) else . end' "$CLAUDE_SETTINGS" >"$tmp" &&
+    cp "$CLAUDE_SETTINGS" "$CLAUDE_SETTINGS.mac-tidy.bak" && mv "$tmp" "$CLAUDE_SETTINGS" || { rm -f "$tmp"; echo "error: could not update $CLAUDE_SETTINGS" >&2; return 1; }
+  [ "$1" = add ] && echo "Claude Code gate on (sessions wait for memory before Docker, Pants or tests)" || echo "Claude Code gate off"
+}
 
 install() {
   [ -f "$REPO/mac-tidy.conf" ] || { cp "$REPO/mac-tidy.conf.example" "$REPO/mac-tidy.conf"; echo "wrote mac-tidy.conf from the example: set WORKTREE_ROOTS"; }
@@ -44,6 +57,7 @@ install() {
     [ -e "$SKILL" ] || [ -L "$SKILL" ] && { echo "error: $SKILL exists and is not this repo's skill; move it first" >&2; exit 1; }
     ln -s "$REPO/skill" "$SKILL"; echo "linked ${SKILL#"$HOME"/}"
   fi
+  if (. "$REPO/lib/core.sh" >/dev/null 2>&1; [ "${GATE:-1}" = 1 ]); then claude_gate add; else claude_gate remove; fi
 }
 
 uninstall() {
@@ -54,6 +68,7 @@ uninstall() {
     rm -f "$AGENTS/$label.plist"
   done
   [ "$(readlink "$SKILL" 2>/dev/null)" = "$REPO/skill" ] && rm "$SKILL" && echo "unlinked ${SKILL#"$HOME"/}"
+  claude_gate remove
   return 0
 }
 
