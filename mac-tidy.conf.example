@@ -39,6 +39,10 @@ FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this %,
                             # or swap climbs fast under memory pressure
 PANTSD_MAX=3                # most Pants daemons running at once (each holds 2-5 GB); the longest idle go first,
                             # never one used in the last PANTSD_CAP_MIN_IDLE (5) minutes
+# EMERGENCY_STOP_BUSY=1     # when the Mac is about to stall (critical pressure, or swap past EMERGENCY_SWAP_GB
+# PANTSD_MAX_EMERGENCY=2    # and rising; empty = 3/4 of RAM), stop pantsd beyond this many, running ones too
+# EMERGENCY_SWAP_GB=        # (newest first, with everything they started); their checks need a rerun
+# EMERGENCY_COOLDOWN_MIN=2
 # PROTECT_PROCESSES='hc|tmux|...'              # program names never stopped
 # DEV_DAEMONS='GradleDaemon|dmypy|...'         # build daemons that restart on demand, safe to stop when idle
 
@@ -54,3 +58,8 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"   # while such a lock exists, no container
 # ---- Worktrees ----
 WORKTREE_ROOTS=("$HOME/code")   # folders whose repos' worktrees may be removed once their PR is done
 PR_GRACE_H=24
+
+# Claude Code gate: sessions wait for memory before Docker, Pants or tests (a hook install.sh adds to ~/.claude/settings.json).
+# GATE=1                  # 0, then re-run install.sh, removes the hook
+# GATE_MAX_JOBS=2         # heavy jobs at once; one may always run unless memory pressure is critical
+# GATE_WAIT_S=1500        # how long a command waits in the queue before the session is told to keep waiting itself

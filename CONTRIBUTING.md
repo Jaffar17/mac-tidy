@@ -12,9 +12,10 @@ Every change must keep these guarantees. A PR that loosens one of them needs a c
   - commits that exist nowhere else
   - a live process working in it
   - ignored files that are not build output and differ from the main checkout
-- **Pants:** never stop a `pantsd` that has children, a live client, or an open request, including under the `PANTSD_MAX` limit.
+- **Pants:** never stop a `pantsd` that has children, a live client, or an open request, including under the `PANTSD_MAX` limit. The one exception is an emergency (critical memory pressure, or swap past three quarters of RAM and climbing fast under pressure): then `pantsd` beyond `PANTSD_MAX_EMERGENCY` are stopped with what they started, and the notification names the worktrees to rerun. `EMERGENCY_STOP_BUSY=0` turns this off.
 - **Processes:** never stop anything with a live parent or a terminal, anything on the protect list, or a launchd job. Only build daemons that restart on demand are stopped by default; other detached processes are flagged.
 - **Apps:** never quit an app used in the last `ACTIVE_WINDOW_MIN`, one on `APP_NEVER_QUIT`, or one that is still busy. Quit the way ⌘Q does, never with a signal.
+- **Claude Code gate:** it only ever delays or declines a command; it never stops one. Light commands must pass in well under a second, and one heavy job must always be allowed unless memory pressure is critical, so sessions can never all wait on each other.
 - **Containers:** never stop a protected one (name list, `mac-tidy.keep=true`, dev containers, restart-always), any while a Docker test lock is held, or any on a daemon not known to be local. Never touch volumes or images.
 - **Unknown means in use:** a process, app or container that hasn't been sampled long enough, or whose activity couldn't be read, counts as active. Time asleep never counts as idle.
 - **Colima:** never restart it while containers run, a `/tmp/*docker*.lock` is held, or a build, pull or test is running.
@@ -35,8 +36,8 @@ Every change must keep these guarantees. A PR that loosens one of them needs a c
 Run these before opening a PR, and paste what you ran into the PR description:
 
 ```sh
-for f in mac-tidy.sh install.sh lib/*.sh tests/*.sh; do bash -n "$f"; done
-shellcheck -s bash mac-tidy.sh install.sh lib/*.sh   # if you have it
+for f in mac-tidy.sh install.sh claude-gate.sh lib/*.sh tests/*.sh; do bash -n "$f"; done
+shellcheck -s bash mac-tidy.sh install.sh claude-gate.sh lib/*.sh   # if you have it
 bash tests/schedule_test.sh
 bash tests/activity_test.sh
 ./mac-tidy.sh dry-run                       # read every "done:", "flagged:" and "kept:" line

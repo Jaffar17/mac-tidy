@@ -49,6 +49,10 @@ PANTSD_IDLE_MIN_WATCH=10
 PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
 PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
 PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
+EMERGENCY_STOP_BUSY=1         # when the Mac is about to stall, stop running pantsd (newest first) beyond PANTSD_MAX_EMERGENCY
+PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun; 0 = never stop a busy pantsd
+EMERGENCY_SWAP_GB=""          # swap level that, still rising, counts as about to stall; empty = three quarters of RAM
+EMERGENCY_COOLDOWN_MIN=2      # minutes between emergency runs
 PANTS_ORPHAN_MAX_H=2
 
 # Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
@@ -60,6 +64,13 @@ PROTECT_RESTART_ALWAYS=1      # keep containers whose restart policy is always/u
 TESTCONTAINER_EXITED_H=24
 TESTCONTAINER_RUNNING_H=6
 DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
+# Claude Code gate (claude-gate.sh, a PreToolUse hook): sessions wait for room before Docker, Pants or test work.
+GATE=1
+GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless memory pressure is critical
+GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
+GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
+GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
+GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest)([[:space:]]|$|[;&|)\'"])'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
 COLIMA_CPU=""                 # set both to enforce a Colima cap
 COLIMA_MEMORY=""              # GiB
@@ -84,12 +95,15 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5; do
-  case ${!v%%:*} in '' | *[!0-9]* | 0)
-    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
-    printf -v "${v%%:*}" %s "${v#*:}" ;;
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+  _n=${v%%:*}
+  case ${!_n} in '' | *[!0-9]* | 0)
+    [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
+    printf -v "$_n" %s "${v#*:}" ;;
   esac
 done
+case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=2 ;; esac
+[ "$GATE_WAIT_S" -gt 1700 ] && GATE_WAIT_S=1700   # the hook is given 1800 s
 
 STATE=${MAC_TIDY_STATE:-$HOME/.local/state/mac-tidy}
 LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
@@ -118,7 +132,7 @@ NOTIFY_APP="$NOTIFY_DIR/mac-tidy.app"
 NOTIFY_BIN="$NOTIFY_APP/Contents/MacOS/mac-tidy"
 build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
-  stamp="$REPO $(shasum "$src" 2>/dev/null | cut -c1-12)"
+  stamp="$REPO alerts $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
   command -v swiftc >/dev/null || return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
@@ -126,7 +140,8 @@ build_notifier() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>local.mac-tidy.notifier</string>
+  <key>CFBundleIdentifier</key><string>local.mac-tidy.alerts</string>
+  <key>NSUserNotificationAlertStyle</key><string>alert</string>
   <key>CFBundleName</key><string>mac-tidy</string>
   <key>CFBundleDisplayName</key><string>mac-tidy</string>
   <key>CFBundleExecutable</key><string>mac-tidy</string>
@@ -141,8 +156,11 @@ PLIST
 }
 notify() { # notify <title> <message>
   [ "$DRY" = 1 ] && return 0
-  # Run detached: the first notification waits for the user's answer to the permission prompt.
-  if build_notifier; then ("$NOTIFY_BIN" --notify "$1" "$2" >/dev/null 2>&1 &); return 0; fi
+  # Through LaunchServices, not as a child: launchd kills a job's leftover processes when the tick exits.
+  if build_notifier; then
+    rm -f "$NOTIFY_DIR/status"
+    open -g -n -a "$NOTIFY_APP" --args --notify "$1" "$2" >/dev/null 2>&1 && return 0
+  fi
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
 notify_status() { build_notifier && "$NOTIFY_BIN" --status 2>/dev/null || echo "unavailable (no swiftc)"; }
@@ -165,6 +183,18 @@ kill_gently() { # kill_gently <pid> [command it must still be running]
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
   kill -KILL "$pid" 2>/dev/null; return 0
 }
+kill_tree() { # kill_tree <pid> <command prefix>: its descendants first, so nothing it started is left running
+  local want=$2 kids k now
+  now=$(ps -o command= -p "$1" 2>/dev/null)
+  [ -n "$now" ] || return 0
+  [ "${now:0:${#want}}" = "$want" ] || { echo "pid $1 is now a different program; left alone"; return 1; }
+  kids=$(descendants "$1")
+  for k in $kids; do kill -TERM "$k" 2>/dev/null; done
+  kill_gently "$1" "$want"
+  sleep 2; for k in $kids; do kill -KILL "$k" 2>/dev/null; done
+  return 0
+}
+descendants() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; descendants "$c"; done; }
 etime_s() { # [[dd-]hh:]mm:ss -> seconds
   local t=$1 d=0 h=0 m s a b c
   case $t in *-*) d=${t%%-*}; t=${t#*-} ;; esac
@@ -175,6 +205,7 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
 ram_mb() { echo $(($(sysctl -n hw.memsize) / 1048576)); }
+emergency_swap_mb() { if [ -n "$EMERGENCY_SWAP_GB" ]; then echo $((EMERGENCY_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 4)); fi; }
 flag_swap_mb() { if [ -n "$FLAG_SWAP_GB" ]; then echo $((FLAG_SWAP_GB * 1024)); else echo $(($(ram_mb) / 2)); fi; }
 swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
