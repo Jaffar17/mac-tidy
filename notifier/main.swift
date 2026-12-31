@@ -20,11 +20,14 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             center.getNotificationSettings { s in
                 let style: String
                 switch s.alertStyle { case .banner: style = "banners"; case .alert: style = "alerts"; default: style = "no pop-ups (Notification Center only)" }
+                let answer: String
                 switch s.authorizationStatus {
-                case .authorized, .provisional: print("allowed, \(style)")
-                case .denied: print("denied")
-                default: print("not asked")
+                case .authorized, .provisional: answer = "allowed, \(style)"
+                case .denied: answer = "denied"
+                default: answer = "not asked"
                 }
+                print(answer)
+                try? answer.write(toFile: support + "/permission", atomically: true, encoding: .utf8)
                 exit(0)
             }
         } else {

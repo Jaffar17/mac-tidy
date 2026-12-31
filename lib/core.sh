@@ -168,7 +168,13 @@ notify() { # notify <title> <message>
   [ "$off" = 1 ] && log "notifications for mac-tidy are off (System Settings > Notifications > mac-tidy); shown via Script Editor instead"
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
-notify_status() { build_notifier && "$NOTIFY_BIN" --status 2>/dev/null || echo "unavailable (no swiftc)"; }
+# Asked through LaunchServices, as notifications are sent: run directly, macOS may not see it as the app.
+notify_status() {
+  build_notifier || { echo "unavailable (no swiftc)"; return; }
+  rm -f "$NOTIFY_DIR/permission"
+  open -g -n -W -a "$NOTIFY_APP" --args --status >/dev/null 2>&1
+  cat "$NOTIFY_DIR/permission" 2>/dev/null || echo "unknown"
+}
 act() { # act <category> <MB freed> <description> <command...>: runs it unless dry-run
   local cat=$1 mb=$2 what=$3; shift 3
   if [ "$DRY" = 1 ]; then log "would: $what"; DONE+=("$cat"$'\t'"would $what"$'\t'"$mb"); return 0; fi

@@ -1,38 +1,108 @@
 # mac-tidy
 
-A memory manager for engineers on a Mac. It frees memory held by things you have stopped using (idle background processes and dev daemons, apps you haven't touched for hours, idle Docker containers on any runtime, finished git worktrees) and tells you about heavy apps you are still using, without getting in your way.
+A memory manager for engineers on a Mac, built for agentic engineering: several Claude Code sessions working in parallel, each in its own git worktree, each running its own builds, type checks, tests and containers.
 
-## How it decides
+That way of working runs a laptop out of memory fast. Every session starts its own Pants daemon, its own `pytest -n 10`, its own `docker compose up`. A 16 GB Mac can be running 20 GB of build tooling with nobody at the keyboard to notice. macOS reports memory as "free" right up to the point where it freezes, because it counts memory it can swap out as free.
+
+mac-tidy sits underneath your sessions and keeps the Mac working:
+
+- **Sessions take turns.** Before a Claude session starts Docker, Pants checks or tests, mac-tidy checks for room. If there isn't any, the command waits in a queue shared by all sessions and starts on its own when room opens. Nobody has to retry by hand.
+- **Leftovers are cleaned up.** Idle Pants daemons, build daemons, idle containers and the worktrees of merged PRs are removed, so finished work stops holding memory.
+- **You hear about trouble early.** When memory starts getting tight, you get a notification naming the heaviest things running, well before the Mac stalls.
+- **The Mac doesn't freeze.** If memory is about to run out anyway, mac-tidy stops just enough build work to keep the Mac responsive, and tells you which checks to rerun.
+
+It never touches work in progress unless the Mac is about to stall, and it never quits an app you are using.
+
+## Working with Claude Code sessions
+
+### The gate: sessions wait for room
+
+`install.sh` adds a `PreToolUse` hook (`claude-gate.sh`) to `~/.claude/settings.json`. Claude Code runs it before every shell command in every session, including herdr workers and other background sessions.
+
+- **Light commands pass straight away**, in well under a second: `git`, `ls`, `docker ps`, `gh` and the like.
+- **Heavy commands check for room:**
+  - Docker: `docker run`, `build`, `compose up`, `colima start`, nerdctl, podman;
+  - Pants: `pants test`, `check`, `lint`, `fmt`, `package`;
+  - tests: `pytest`, `go test`, `make …test`, `yarn test`, `pnpm … test:unit`, `vitest`, `jest`.
+- **A heavy command runs straight away** if memory isn't tight and fewer than `GATE_MAX_JOBS` (2) heavy jobs are running. A job is a busy `pantsd`, a Docker build or run, or a test runner. Each session's tests count once, however many workers they start.
+- **Otherwise it waits** in a first-come, first-served queue across all sessions, and starts as soon as there is room. The session shows the command as running a hook while it waits.
+- **After `GATE_WAIT_S` (25 min)** the session is told to keep waiting on its own: it runs `claude-gate.sh --wait`, which returns as soon as there is room, then reruns its command. It doesn't stop to ask you.
+- **Sessions never deadlock.** One heavy job may always run unless memory pressure is critical.
+
+`claude-gate.sh --jobs` lists the heavy jobs the gate is counting right now. `mac-tidy.sh log` shows each time it held a session and for how long.
+
+### What this looks like in practice
+
+Five sessions each finish a change and start `pants test` within a minute of each other:
+- the first two start straight away;
+- the other three wait in the queue, in the order they asked;
+- as each test run finishes, the next session's command starts by itself.
+
+All five finish, the Mac stays responsive, and you never touch a session.
+
+### The `/mac-tidy` skill
+
+`install.sh` links `skill/` into `~/.claude/skills/mac-tidy`, so any Claude session can run mac-tidy for you. Ask it "why is my Mac slow", "free some memory" or "mac tidy stats".
+
+## What it frees
 
 It measures each process's real memory footprint (compressed memory included, which RSS misses) and watches two signals of use:
 
-- **Which app is in front**, sampled every minute, only while you're at the keyboard.
+- **Which app is in front**, sampled every minute, only while you are at the keyboard.
 - **CPU used between checks** for every process and container. Nearly zero for a long time means idle.
-
-Then, for each thing using memory:
 
 | What | Done automatically | Never touched |
 |---|---|---|
-| `pantsd`: idle ones, and the longest idle beyond `PANTSD_MAX` (3) running at once; detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel...) | stopped once idle for `BG_IDLE_MIN` and at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); protected programs (`PROTECT_PROCESSES`); launchd jobs and macOS |
+| `pantsd` | idle ones stopped after `PANTSD_IDLE_MIN`; the longest idle beyond `PANTSD_MAX` (3) running at once | any daemon with a check running, a client attached or a request open (except in an emergency, below) |
+| Detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel…) | stopped once idle for `BG_IDLE_MIN` and using at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); `PROTECT_PROCESSES`; launchd jobs and macOS |
 | Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
-| Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large (an app with unsaved work asks first, so nothing is lost) | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools...) |
-| Heavy apps, VMs and Spotlight | flagged above `FLAG_APP_MB` / `FLAG_PROC_MB` with what to do; in the warning zone (swap past half your RAM, free memory at 30% or less, or swap climbing fast) everything heavy is flagged, apps in use included, with a notification every few minutes for anything new | — |
-| Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman) | flagged when idle (no CPU, network or disk activity) for `CONTAINER_IDLE_MIN`, stopped with `CONTAINER_ACTION=stop`; stale testcontainers removed; Colima kept at its cap and restarted when idle | protected names, `mac-tidy.keep=true`, dev containers, restart policy always; everything while a `/tmp/*docker*.lock` is held or a build, pull or test is running; daemons it can't tell are local (flag only); volumes and images |
-| Git worktrees under `WORKTREE_ROOTS` | removed once their PR is merged or closed for `PR_GRACE_H` | uncommitted changes, unpushed commits, open PRs, a live process in them |
+| Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large; an app with unsaved work asks first | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools…) |
+| Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman) | flagged when idle (no CPU, network or disk activity) for `CONTAINER_IDLE_MIN`, stopped with `CONTAINER_ACTION=stop`; stale testcontainers removed; Colima kept at its cap and restarted when idle | protected names, `mac-tidy.keep=true`, dev containers, restart policy always; everything while a `/tmp/*docker*.lock` is held or a build, pull or test is running; volumes and images |
+| Git worktrees under `WORKTREE_ROOTS` | removed once their PR has been merged or closed for `PR_GRACE_H` | uncommitted changes, unpushed commits, open PRs, a live process in them |
+| Heavy apps, VMs and Spotlight | flagged with what to do | nothing is stopped |
+
+Out of the box it only stops what restarts by itself (build daemons, testcontainers) and removes finished worktrees. Quitting apps and stopping containers are flagged until you turn them on.
+
+## Warnings and emergencies
+
+**Warning zone.** It starts when any of these is true:
+- swap is past half your RAM and still rising under memory pressure;
+- swap is climbing fast;
+- free memory is at `FLAG_ACTIVE_FREE_PCT` (30%) or less.
+
+In the zone, everything heavy is flagged, apps you are using included, with a notification naming the three heaviest. A flag repeats when things get worse, when an item grows by a quarter, or after `FLAG_REPEAT_H` hours. A low-memory run that can free nothing still tells you so.
+
+**Low-memory run.** It cleans up straight away, at any time of day, when either is true:
+- free memory is at or below `WATCH_FREE_PCT` (20%);
+- swap is over `WATCH_SWAP_GB` (6 GB) and growing while macOS reports memory pressure.
+
+**Emergency.** The Mac is about to stall when either is true:
+- macOS reports critical memory pressure;
+- swap is past three quarters of RAM and climbing fast under pressure.
+
+Then mac-tidy runs at once, at most every 2 minutes, and stops `pantsd` beyond `PANTSD_MAX_EMERGENCY` (2), even mid-check. It stops recently used idle daemons first, then the newest busy ones, together with everything they started. The notification names the worktrees whose checks need a rerun. Set `EMERGENCY_STOP_BUSY=0` to turn emergency runs off.
 
 ## When it runs
 
 launchd wakes it every minute; your settings decide what that minute does:
 
-- **Every minute:** note which app is in front. Takes milliseconds.
-- **Every minute:** record swap. In the warning zone, flag what is heavy (at most every `WATCH_EVERY_MIN`).
-- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory. If free memory is at or below `WATCH_FREE_PCT` (20%), or swap is over `WATCH_SWAP_GB` (6 GB) and still growing while macOS reports memory pressure, tidy straight away, at any time of day. (macOS counts swappable memory as free, so free % alone can look fine while the Mac thrashes.)
-- **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, including worktrees.
+- **Every minute:** note which app is in front and record swap; let the gate and the warning zone see the latest numbers.
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory; start a low-memory run or a warning if needed.
+- **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, worktrees included.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 
-All of these are settings in `mac-tidy.conf` and take effect on the next minute, with no reinstall. Time the Mac spends asleep never counts as idle time.
+All of these are settings in `mac-tidy.conf` and take effect on the next minute, without a reinstall. Time the Mac spends asleep never counts as idle time.
 
-Out of the box it only stops what restarts by itself (build daemons, testcontainers) and removes finished worktrees; quitting apps and stopping containers are flagged until you turn them on.
+## Notifications
+
+Notifications come from a small native `mac-tidy` app (`notifier/main.swift`), built with the Xcode command line tools on first use into `~/Library/Application Support/mac-tidy/`. macOS asks once whether it may send them. In System Settings > Notifications > mac-tidy, choose Alerts so they stay on screen until dismissed. Clicking one opens the report.
+
+```sh
+./mac-tidy.sh config        # includes whether notifications are allowed, and how they show
+./mac-tidy.sh test-notify   # send one now
+```
+
+If notifications are turned off, mac-tidy logs that and still shows each one through Script Editor until they are turned back on.
 
 ## Seeing what it did
 
@@ -42,15 +112,10 @@ Out of the box it only stops what restarts by itself (build daemons, testcontain
 ./mac-tidy.sh log 5            # the last 5 runs in detail: done, flagged, kept and why
 ./mac-tidy.sh report           # HTML dashboard of the last 30 days, opens in your browser
 ./mac-tidy.sh config           # every setting in effect
+./claude-gate.sh --jobs        # heavy jobs the gate is counting right now
 ```
 
-Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90); `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk. You get a notification when a run freed memory or something new needs you, at most once every `FLAG_REPEAT_H` hours per item. **Claude Code gate.** For parallel Claude Code sessions, `install.sh` adds a `PreToolUse` hook (`claude-gate.sh`) to `~/.claude/settings.json`. Before a session runs Docker (`docker run/build/compose up`, `colima start`, nerdctl, podman), Pants checks or tests (`pants test/check/lint`, `pytest`, `go test`, `make ...test`), the hook checks for room. The command goes ahead if memory isn't tight and fewer than `GATE_MAX_JOBS` (2) heavy jobs are running: busy `pantsd`, Docker builds and runs, test runners. Otherwise the command waits in a first-come, first-served queue and goes ahead as soon as there is room, for up to `GATE_WAIT_S` (25 min). If it is still waiting after that, the session is told to run `claude-gate.sh --wait`, which returns as soon as there is room, and then rerun the command, without asking you. Parallel work takes turns instead of running the Mac out of memory, and no session needs a manual retry. One job may always run unless memory pressure is critical. Light commands (`docker ps`, git, ...) are never held. `GATE=0` and a re-run of `install.sh` remove the hook; `GATE_HEAVY` sets what counts as heavy.
-
-**Emergency.** When the Mac is about to stall (macOS reports critical memory pressure, or swap is past three quarters of RAM and climbing fast under pressure), mac-tidy runs at once, at most every 2 minutes, and goes further than usual: it stops `pantsd` beyond `PANTSD_MAX_EMERGENCY` (2) even mid-check, recently used idle ones first and then the newest busy ones, with everything they started. The checks they were running fail and need a rerun; the notification names the worktrees. Set `EMERGENCY_STOP_BUSY=0` to turn emergency runs off.
-
-Notifications come from a small native `mac-tidy` app (`notifier/main.swift`, built with the Xcode command line tools on first use into `~/Library/Application Support/mac-tidy/`). macOS asks once whether it may send notifications; clicking one opens the report. `./mac-tidy.sh config` shows whether notifications are allowed. If they are turned off in System Settings, mac-tidy logs that and still shows each one through Script Editor, until they are turned back on.
-
-In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk.
 
 ## Install
 
@@ -61,9 +126,19 @@ cd ~/mac-tidy
 ./mac-tidy.sh dry-run    # what a run would do now, changing nothing
 ```
 
-`install.sh` loads one launchd agent (`local.mac-tidy`) and links `skill/` to `~/.claude/skills/mac-tidy`. `./install.sh uninstall` reverses it, and `./install.sh status` shows what's installed.
+`install.sh` does three things:
+- loads one launchd agent, `local.mac-tidy`;
+- links `skill/` to `~/.claude/skills/mac-tidy`;
+- adds the Claude Code gate to `~/.claude/settings.json`, leaving your other hooks untouched and keeping a backup of the original as `settings.json.mac-tidy.bak`.
 
-Needs macOS with its `/bin/bash` 3.2, `jq` and the Xcode command line tools (`swiftc`, for notifications); `gh` (logged in) for worktrees; `docker` for containers; `colima` only if you use it.
+To leave the gate out, set `GATE=0` in `mac-tidy.conf` and run `install.sh` again. `./install.sh uninstall` reverses everything, and `./install.sh status` shows what is installed.
+
+Needs:
+- macOS with its `/bin/bash` 3.2;
+- `jq`;
+- the Xcode command line tools (`swiftc`), for notifications;
+- `gh`, logged in, for worktrees;
+- `docker` for containers, and `colima` only if you use it.
 
 ## Contributing
 
