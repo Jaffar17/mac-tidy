@@ -53,9 +53,12 @@ summary() { # prints the run and sends at most one notification
   # The three heaviest, so the message always points at what matters most, not just what is new.
   top=$(sort -t$'\t' -k2,2nr "$TMP/flags" | head -3 | awk -F'\t' '{printf "%s%s %s (%s)", (NR>1?", ":""), $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3}')
   if [ "${WARN_ONLY_NEW:-0}" = 1 ]; then [ "$count" -gt 0 ] && notify "$title" "Heaviest: $top"; return 0; fi
-  if [ "$n" -gt 0 ] && [ -n "$top" ]; then notify "$title: freed ~${FREED_MB} MB" "Still heavy: $top"
+  if [ -n "${PANTS_RERUN:-}" ]; then notify "$title: stopped Pants checks" "Rerun them in: $PANTS_RERUN. Freed ~${FREED_MB} MB."
+  elif [ "$n" -gt 0 ] && [ -n "$top" ]; then notify "$title: freed ~${FREED_MB} MB" "Still heavy: $top"
   elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
-  elif [ "$level" -ge 2 ] && [ -n "$top" ]; then notify "$title: nothing it can free" "Heaviest: $top"
+  elif [ "$level" -ge 2 ] && [ -n "$top" ] && { [ "$count" -gt 0 ] ||
+      [ $((NOW - $(cat "$STATE/last-alarm" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }; then
+    echo "$NOW" >"$STATE/last-alarm"; notify "$title: nothing it can free" "Heaviest: $top"
   elif [ "$count" -gt 0 ]; then notify "$title: needs you" "Heaviest: $top"; fi
   return 0
 }
@@ -78,7 +81,7 @@ stats() {
     def cnt(c): [.[].done[] | select(.cat == c)] | length;
     def sum(c): [.[].done[] | select(.cat == c) | .mb] | add // 0;
     if length == 0 then "  no runs yet" else
-    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory")] | length) low memory, \([.[] | select(.trigger=="warning")] | length) warnings, \([.[] | select(.trigger=="manual")] | length) manual)",
+    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory" or .trigger=="emergency")] | length) low memory, \([.[] | select(.trigger=="warning")] | length) warnings, \([.[] | select(.trigger=="manual")] | length) manual)",
     "  memory freed       \([.[].freed_mb] | add | gb)",
     "  processes stopped  \(cnt("pantsd") + cnt("process")) (\(sum("pantsd") + sum("process") | gb))",
     "  apps quit          \(cnt("app")) (\(sum("app") | gb))",

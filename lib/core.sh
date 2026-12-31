@@ -50,7 +50,7 @@ PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 G
 PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
 PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
 EMERGENCY_STOP_BUSY=1         # when the Mac is about to stall, stop running pantsd (newest first) beyond PANTSD_MAX_EMERGENCY
-PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun; 0 = never stop a busy pantsd
+PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun
 EMERGENCY_SWAP_GB=""          # swap level that, still rising, counts as about to stall; empty = three quarters of RAM
 EMERGENCY_COOLDOWN_MIN=2      # minutes between emergency runs
 PANTS_ORPHAN_MAX_H=2
@@ -88,7 +88,7 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 PANTSD_MAX_EMERGENCY:2 EMERGENCY_COOLDOWN_MIN:2; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2; do
   case ${!v%%:*} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
     printf -v "${v%%:*}" %s "${v#*:}" ;;
@@ -122,7 +122,7 @@ NOTIFY_APP="$NOTIFY_DIR/mac-tidy.app"
 NOTIFY_BIN="$NOTIFY_APP/Contents/MacOS/mac-tidy"
 build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
-  stamp="$REPO $(shasum "$src" 2>/dev/null | cut -c1-12)"
+  stamp="$REPO alerts $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
   command -v swiftc >/dev/null || return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
@@ -130,7 +130,8 @@ build_notifier() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>local.mac-tidy.notifier</string>
+  <key>CFBundleIdentifier</key><string>local.mac-tidy.alerts</string>
+  <key>NSUserNotificationAlertStyle</key><string>alert</string>
   <key>CFBundleName</key><string>mac-tidy</string>
   <key>CFBundleDisplayName</key><string>mac-tidy</string>
   <key>CFBundleExecutable</key><string>mac-tidy</string>
@@ -145,8 +146,11 @@ PLIST
 }
 notify() { # notify <title> <message>
   [ "$DRY" = 1 ] && return 0
-  # Run detached: the first notification waits for the user's answer to the permission prompt.
-  if build_notifier; then ("$NOTIFY_BIN" --notify "$1" "$2" >/dev/null 2>&1 &); return 0; fi
+  # Through LaunchServices, not as a child: launchd kills a job's leftover processes when the tick exits.
+  if build_notifier; then
+    rm -f "$NOTIFY_DIR/status"
+    open -g -n -a "$NOTIFY_APP" --args --notify "$1" "$2" >/dev/null 2>&1 && return 0
+  fi
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
 notify_status() { build_notifier && "$NOTIFY_BIN" --status 2>/dev/null || echo "unavailable (no swiftc)"; }

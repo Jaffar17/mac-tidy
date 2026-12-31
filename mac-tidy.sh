@@ -82,10 +82,10 @@ tick() {
     snapshot_procs 0
     sample_all
   fi
-  if run_due; then
-    mark_run_slot; TRIGGER=schedule; full_run
-  elif emergency && emergency_cooled; then
+  if [ "$EMERGENCY_STOP_BUSY" = 1 ] && emergency && emergency_cooled; then
     TRIGGER=emergency; FACTOR=3 memory_run
+  elif run_due; then
+    mark_run_slot; TRIGGER=schedule; full_run
   elif memory_low && watch_cooled; then
     TRIGGER=low-memory; memory_run
   elif flag_zone && warn_due; then
@@ -127,5 +127,6 @@ case $MODE in
   log) show_log "${ARGS[0]:-10}" ;;
   report) report "${ARGS[0]:-}" ;;
   config) show_config ;;
+  test-notify) DRY=0; notify "mac-tidy test" "Notifications work. Click to open the report."; sleep 5; echo "notification: $(cat "$NOTIFY_DIR/status" 2>/dev/null || echo "no answer yet (allow mac-tidy in the prompt, then rerun)")" ;;
   *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [ "$MODE" = help ] || exit 1 ;;
 esac

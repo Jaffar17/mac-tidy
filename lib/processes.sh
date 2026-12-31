@@ -57,8 +57,8 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep e
     awk -F'|' -v floor=$((PANTSD_CAP_MIN_IDLE * 60)) '$1 >= floor' "$TMP/pantsd-idle" | sort -t'|' -k1,1nr | head -n "$extra" >"$TMP/pantsd-cap"
     while IFS='|' read -r ago pid rss root; do
       if pantsd_busy_now "$pid" "$root"; then keep "pantsd $(basename "$root"): became busy"; continue; fi
-      act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), idle $((ago / 60)) min; $nlive running, limit $max, $(mb "$rss") MB)" kill_gently "$pid" "pantsd"
-      echo "$pid" >>"$TMP/pantsd-stopped"
+      act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), idle $((ago / 60)) min; $nlive running, limit $max, $(mb "$rss") MB)" kill_gently "$pid" "pantsd [$root" &&
+        echo "$pid" >>"$TMP/pantsd-stopped"
     done <"$TMP/pantsd-cap"
   fi
 
@@ -75,10 +75,10 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep e
         [ "$extra" -gt 0 ] || break
         grep -qx "$pid" "$TMP/pantsd-stopped" && continue
         extra=$((extra - 1))
-        act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), any running check will need a rerun; Mac about to stall, $alive running, limit $hard)" kill_tree "$pid" "pantsd"
-        stopped+="${stopped:+, }$(basename "$root")"
+        act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), any running check will need a rerun; Mac about to stall, $alive running, limit $hard)" kill_tree "$pid" "pantsd [$root" &&
+          stopped+="${stopped:+, }$(basename "$root")"
       done <"$TMP/pantsd-hard"
-      [ -n "$stopped" ] && keep "rerun the Pants checks that were stopped in: $stopped"
+      [ -n "$stopped" ] && { PANTS_RERUN=$stopped; keep "rerun the Pants checks that were stopped in: $stopped"; }
     fi
   fi
 
@@ -218,12 +218,13 @@ flag_heavy() {
   done <"$TMP/heavy"
 }
 
-tidy_processes() { # tidy_processes <factor>: 1 on schedule, 2 when memory is low (halves the waits)
+tidy_processes() { # tidy_processes <factor>: 1 on schedule, 2 when memory is low (halves the waits), 3 in an emergency
   local factor=${1:-1} pidle=$PANTSD_IDLE_MIN pmax=$PANTSD_MAX
   local hard=""
   [ "$factor" -gt 1 ] && { pidle=$PANTSD_IDLE_MIN_WATCH; pmax=$PANTSD_MAX_WATCH; }
   [ "$factor" -gt 2 ] && [ "$EMERGENCY_STOP_BUSY" = 1 ] && hard=$PANTSD_MAX_EMERGENCY
   tidy_pants "$pidle" "$pmax" "$hard"
+  [ "$factor" -gt 2 ] && factor=2   # an emergency only goes further with pantsd
   tidy_background "$factor"
   tidy_apps "$factor"
 }

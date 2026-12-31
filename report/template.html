@@ -75,7 +75,7 @@ function render() {
     [cnt(['container']).length, `containers stopped (${gb(sum(cnt(['container'])))})`],
     [tc, 'stale testcontainers removed'],
     [cnt(['worktree']).length, 'worktrees removed'],
-    [runs.filter(r => r.trigger === 'low-memory').length, 'low-memory runs'],
+    [runs.filter(r => r.trigger === 'low-memory' || r.trigger === 'emergency').length, 'low-memory runs'],
   ];
   document.getElementById('tiles').innerHTML = tiles.map(([v, l]) => `<div class="tile"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
   // freed per run
@@ -83,7 +83,7 @@ function render() {
   const bw = runs.length ? Math.max(2, (W - P - 10) / runs.length - 3) : 0;
   let s = `<line x1="${P}" y1="${H - 24}" x2="${W}" y2="${H - 24}" stroke="currentColor" stroke-opacity=".2"/><text x="0" y="14">${gb(max)}</text>`;
   runs.forEach((r, i) => { const h = (r.freed_mb / max) * (H - 50), x = P + i * (bw + 3);
-    s += `<rect x="${x}" y="${H - 24 - h}" width="${bw}" height="${h}" rx="2" fill="${r.trigger === 'low-memory' ? 'var(--c)' : 'var(--a)'}"><title>${esc(r.ts.slice(0, 16))} ${esc(r.trigger)}: ${gb(r.freed_mb)}</title></rect>`; });
+    s += `<rect x="${x}" y="${H - 24 - h}" width="${bw}" height="${h}" rx="2" fill="${r.trigger === 'low-memory' || r.trigger === 'emergency' ? 'var(--c)' : 'var(--a)'}"><title>${esc(r.ts.slice(0, 16))} ${esc(r.trigger)}: ${gb(r.freed_mb)}</title></rect>`; });
   if (runs.length) s += `<text x="${P}" y="${H - 6}">${esc(runs[0].ts.slice(5, 16).replace('T', ' '))}</text><text x="${W}" y="${H - 6}" text-anchor="end">${esc(runs[runs.length - 1].ts.slice(5, 16).replace('T', ' '))}</text>`;
   document.getElementById('freed').innerHTML = runs.length ? s : '<text x="10" y="30">No runs yet</text>';
   // free memory

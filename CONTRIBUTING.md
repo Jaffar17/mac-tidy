@@ -12,7 +12,7 @@ Every change must keep these guarantees. A PR that loosens one of them needs a c
   - commits that exist nowhere else
   - a live process working in it
   - ignored files that are not build output and differ from the main checkout
-- **Pants:** never stop a `pantsd` that has children, a live client, or an open request, including under the `PANTSD_MAX` limit.
+- **Pants:** never stop a `pantsd` that has children, a live client, or an open request, including under the `PANTSD_MAX` limit. The one exception is an emergency (critical memory pressure, or swap past three quarters of RAM and climbing fast under pressure): then `pantsd` beyond `PANTSD_MAX_EMERGENCY` are stopped with what they started, and the notification names the worktrees to rerun. `EMERGENCY_STOP_BUSY=0` turns this off.
 - **Processes:** never stop anything with a live parent or a terminal, anything on the protect list, or a launchd job. Only build daemons that restart on demand are stopped by default; other detached processes are flagged.
 - **Apps:** never quit an app used in the last `ACTIVE_WINDOW_MIN`, one on `APP_NEVER_QUIT`, or one that is still busy. Quit the way ⌘Q does, never with a signal.
 - **Containers:** never stop a protected one (name list, `mac-tidy.keep=true`, dev containers, restart-always), any while a Docker test lock is held, or any on a daemon not known to be local. Never touch volumes or images.

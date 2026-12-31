@@ -141,7 +141,9 @@ ok "no busy daemon is stopped outside an emergency" '! printf "%s\n" "${DONE[@]+
 mem_pressure() { echo "$EP"; }; swap_used_mb() { echo "$ES"; }; swap_growth_mb() { echo "$EG"; }; ram_mb() { echo 16384; }
 em() { EP=$1 ES=$2 EG=$3; emergency; }
 ok "critical pressure is an emergency" 'em 4 2000 0'
-ok "13 GB of swap and rising is an emergency" 'em 2 13000 200'
+ok "13 GB of swap climbing fast under pressure is an emergency" 'em 2 13000 600'
 ok "13 GB of swap that is flat is not" '! em 2 13000 0'
+ok "13 GB with a small rise is not (swap jitter)" '! em 2 13000 1'
+ok "13 GB climbing without pressure is not" '! em 1 13000 600'
 ok "9 GB rising is not an emergency (low-memory run handles it)" '! em 2 9000 600'
 exit $fail
