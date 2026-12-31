@@ -129,7 +129,7 @@ tidy_background() {
     if [ "$kind" = daemon ] || [ "$BG_ORPHAN_ACTION" = stop ]; then
       act process "$(mb "$rss")" "stop $grp $pid (detached, idle $((idle / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
     else
-      flag "$grp $pid" "$(mb "$rss")" "detached, idle $((idle / 60)) min" "kill $pid if you no longer need it: $cmd"
+      flag "$grp $pid" "$(mb "$rss")" "detached, idle $((idle / 60)) min" "stop it if you no longer need it: $cmd" "kill $pid"
     fi
   done <"$TMP/bg"
 }
@@ -165,7 +165,7 @@ tidy_apps() {
     idle=$(idle_s "app:$name")
     if [ "$idle" -lt 1800 ]; then keep "$name: not used for $((ago / 3600)) h but still working"; continue; fi
     if ! act app "$(mb "$kb")" "quit $name (not used for $((ago / 3600)) h, $(mb "$kb") MB)" quit_app "$pid"; then
-      flag "$name" "$(mb "$kb")" "asked to quit, still open" "probably has unsaved work; save and quit it"
+      flag "$name" "$(mb "$kb")" "asked to quit, still open" "probably has unsaved work; save and quit it" "$(quit_cmd "$name")"
     fi
   done <"$TMP/apps"
 }
@@ -173,8 +173,9 @@ tidy_apps() {
 # ---------- Flags ----------
 # Anything big that wasn't cleaned: apps and program groups over FLAG_APP_MB, or one process over FLAG_PROC_MB.
 flag_heavy() {
-  local tight=0 grp kb n big idlen state ago hint
-  flag_zone && tight=1
+  local tight=0 grp kb n big idlen state ago hint fcmd=""
+  # FLAG_ALL (mac-tidy.sh close): list apps in use too, since you asked what you could close.
+  { [ "${FLAG_ALL:-0}" = 1 ] || flag_zone; } && tight=1
   awk -F'\t' -v me="$ME" '$7==me && $10!="com.apple.Virtualization.VirtualMachine" && $10 !~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {s[$10]+=$4; n[$10]++; if ($4>m[$10]) m[$10]=$4; if ($11==1) a[$10]=1}
     END{for (g in s) print g"\t"s[g]"\t"n[g]"\t"m[g]"\t"(g in a)}' "$TMP/procs" |
     awk -F'\t' -v ga=$((FLAG_APP_MB * 1024)) -v gp=$((FLAG_PROC_MB * 1024)) '$2>=ga || $4>=gp' | sort -t$'\t' -k2,2nr >"$TMP/heavy"
@@ -185,11 +186,13 @@ flag_heavy() {
       $10 ~ /^(mds|mds_stores|mdworker|mdworker_shared|corespotlightd)$/ {sp+=$4; next}
       END {if (vm>=gp) print "vm\tvirtual machines\t"vm; if (sp>=gp) print "spotlight\tSpotlight indexing\t"sp}' "$TMP/procs" >"$TMP/heavy-sys"
     while IFS=$'\t' read -r kind grp kb; do
+      fcmd=""
       case $kind in
-        vm) hint="Colima/Docker VMs: stop the ones you're not using (e.g. colima stop); a lower COLIMA_MEMORY keeps it smaller" ;;
+        vm) hint="Colima/Docker VMs: stop the ones you're not using; a lower COLIMA_MEMORY keeps it smaller"
+          fcmd=$(colima list 2>/dev/null | awk 'NR>1 && $2=="Running" {printf "%scolima stop -p %s", (n++ ? "; " : ""), $1}') ;;
         spotlight) hint="exclude code folders in System Settings > Spotlight > Search Privacy" ;;
       esac
-      flag "$grp" "$(mb "$kb")" "outside your apps" "$hint"
+      flag "$grp" "$(mb "$kb")" "outside your apps" "$hint" "$fcmd"
     done <"$TMP/heavy-sys"
   fi
   gui_apps | cut -f1 >"$TMP/gui-names"
@@ -201,20 +204,26 @@ flag_heavy() {
       ago=$(focused_ago "$grp")
       if [ -n "$ago" ] && [ "$ago" -lt $((ACTIVE_WINDOW_MIN * 60)) ]; then state="in use"
       elif [ "$(idle_s "app:$grp")" -ge 1800 ]; then state="idle"; else state="working in the background"; fi
-      hint="close tabs or windows you don't need, or quit it"
+      hint="close tabs or windows you don't need, or quit it"; fcmd=$(quit_cmd "$grp")
     else
+      fcmd=""
       if [ "$idlen" -ge "$n" ]; then state="idle"; elif [ "$idlen" -gt 0 ]; then state="$idlen of $n idle"; else state="in use"; fi
       # Only detached processes get a kill command; ones in a terminal are yours to close there.
       hint=$(awk -F'\t' -v g="$grp" -v me="$ME" -v now="$NOW" -v min=$((BG_IDLE_MIN * 60)) 'FILENAME==ARGV[1]{if ($5!="" && now-$5>=min) i[$1]=1; next} $10==g && $7==me && $8=="??" && $2==1 && ($1 in i){c++; if (c<=8) printf "%s ", $1} END{if (c>8) printf "... (%d in all)", c}' "$STATE/cpu.tsv" "$TMP/procs")
-      if [ -n "$hint" ]; then hint="stop the idle detached ones: kill $hint"
+      if [ -n "$hint" ]; then fcmd="kill ${hint%% ...*}"; fcmd=${fcmd% }; hint="stop the idle detached ones"
       elif [ "$idlen" -gt 0 ]; then hint="close the idle ones in their terminals"
       else hint="in use"; fi
     fi
     # Don't nag about what you're using unless memory is getting tight (the warning zone).
     if [ "$state" = "in use" ] && [ "$tight" = 0 ]; then continue; fi
     [ "$state" = "in use" ] && hint="you're using it; close what you can spare before the Mac stalls"
+    # pantsd restarts on the next Pants run; stopping a busy one fails its running check.
+    if [ "$grp" = pantsd ]; then
+      fcmd="kill $(awk -F'\t' -v me="$ME" '$10=="pantsd" && $7==me {printf "%s ", $1}' "$TMP/procs")"; fcmd=${fcmd% }
+      [ "$state" != idle ] && hint="$hint; stopping a busy one fails its running Pants check"
+    fi
     [ "$n" -gt 1 ] && state="$state, $n processes"
-    flag "$grp" "$(mb "$kb")" "$state" "$hint"
+    flag "$grp" "$(mb "$kb")" "$state" "$hint" "$fcmd"
   done <"$TMP/heavy"
 }
 

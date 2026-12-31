@@ -62,6 +62,10 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"   # while such a lock exists, no container
 WORKTREE_ROOTS=("$HOME/code")   # folders whose repos' worktrees may be removed once their PR is done
 PR_GRACE_H=24
 
+# Close with Claude (report buttons and mac-tidy.sh close --claude):
+# CLAUDE_TERMINAL=auto    # auto (herdr tab, else iTerm, else Terminal), herdr, iterm, terminal, none (copy the prompt)
+# CLAUDE_CWD="$HOME"      # where that Claude session starts
+
 # Claude Code gate: sessions wait for memory before Docker, Pants or tests (a hook install.sh adds to ~/.claude/settings.json).
 # GATE=1                  # 0, then re-run install.sh, removes the hook
 # GATE_MAX_JOBS=2         # heavy jobs at once; one may always run unless memory pressure is critical

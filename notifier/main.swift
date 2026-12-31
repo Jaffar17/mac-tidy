@@ -1,6 +1,7 @@
 // mac-tidy's notifier: posts a notification as "mac-tidy" and opens the report when one is clicked.
 //   mac-tidy --notify <title> <body>   post one (asks for permission the first time)
 //   mac-tidy --status                  print notification permission: allowed, denied or not asked
+//   mac-tidy://claude?run=<ts>&item=<n|all>   from the report: open Claude in a terminal on a recommendation
 import Cocoa
 import UserNotifications
 
@@ -34,6 +35,29 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
             // Launched by a click on a notification: the response arrives through the delegate.
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { exit(0) }
         }
+    }
+
+    // Only a run time and an item number come through the link; the prompt is built from mac-tidy's own
+    // records, so no web page can put words in Claude's mouth this way.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for u in urls where u.scheme == "mac-tidy" && u.host == "claude" {
+            let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let item = q.first { $0.name == "item" }?.value ?? "all"
+            let run = q.first { $0.name == "run" }?.value ?? ""
+            guard item == "all" || Int(item) != nil, run.allSatisfy({ $0.isNumber || "-:T+".contains($0) }) else { continue }
+            runRepo(["claude-open", item, run])
+        }
+        exit(0)
+    }
+
+    func runRepo(_ a: [String]) {
+        let repo = (try? String(contentsOfFile: support + "/repo", encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [repo + "/mac-tidy.sh"] + a
+        try? p.run()
+        p.waitUntilExit()
     }
 
     func post(title: String, body: String) {
