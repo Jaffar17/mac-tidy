@@ -60,6 +60,16 @@ memory_run() {
 }
 
 # Warning zone: nothing to clean, but tell the user what is heavy while there is still room to act.
+# Every WATCH_EVERY_MIN: the pantsd idle rule and PANTSD_MAX, so daemons don't pile up between hourly runs.
+# Quiet: recorded only when it stopped something, and no notification.
+pants_run() {
+  FREE_BEFORE=$(mem_free_pct)
+  tidy_pants "$PANTSD_IDLE_MIN" "$PANTSD_MAX"
+  [ ${#DONE[@]} -gt 0 ] || return 0
+  record_run
+  log "pantsd limit: stopped ${#DONE[@]}, free memory now $(mem_free_pct)%"
+}
+
 warning_run() {
   take_lock || return 0
   [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-warn"
@@ -90,6 +100,8 @@ tick() {
     TRIGGER=low-memory; memory_run
   elif flag_zone && warn_due; then
     TRIGGER=warning; warning_run
+  elif [ -s "$TMP/procs" ] && grep -q $'\tpantsd \\[' "$TMP/procs"; then
+    TRIGGER=pants; pants_run
   fi
   digest_due && digest
   return 0
