@@ -67,7 +67,8 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
 # Claude Code gate (claude-gate.sh, a PreToolUse hook): sessions wait for room before Docker, Pants or test work.
 GATE=1
 GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless memory pressure is critical
-GATE_WAIT_S=240               # how long the hook holds a command before telling the session to retry later
+GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
+GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
 GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
 GATE_HEAVY='(^|[;&|(`[:space:]])(docker(-compose)?[[:space:]]+([a-z-]+[[:space:]]+)?(run|build|up|start|exec|buildx)|colima[[:space:]]+start|nerdctl[[:space:]]+(run|build|compose)|podman[[:space:]]+(run|build)|pants[[:space:]].*(test|check|lint|package|run)|pytest|go[[:space:]]+test|make[[:space:]]+[a-z-]*test)'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long

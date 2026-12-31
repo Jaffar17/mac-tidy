@@ -18,7 +18,7 @@ claude_gate() { # claude_gate add|remove
   local hook="bash \"$REPO/claude-gate.sh\"" tmp; tmp=$(mktemp)
   jq --arg cmd "$hook" --arg mode "$1" '
     .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | .hooks |= map(select((.command // "") | contains("claude-gate.sh") | not)) | select(.hooks | length > 0)]
-      + (if $mode == "add" then [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 300}]}] else [] end))
+      + (if $mode == "add" then [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 1800}]}] else [] end))
     | if (.hooks.PreToolUse | length) == 0 then del(.hooks.PreToolUse) else . end' "$CLAUDE_SETTINGS" >"$tmp" &&
     cp "$CLAUDE_SETTINGS" "$CLAUDE_SETTINGS.mac-tidy.bak" && mv "$tmp" "$CLAUDE_SETTINGS" || { rm -f "$tmp"; echo "error: could not update $CLAUDE_SETTINGS" >&2; return 1; }
   [ "$1" = add ] && echo "Claude Code gate on (sessions wait for memory before Docker, Pants or tests)" || echo "Claude Code gate off"

@@ -62,4 +62,4 @@ PR_GRACE_H=24
 # Claude Code gate: sessions wait for memory before Docker, Pants or tests (a hook install.sh adds to ~/.claude/settings.json).
 # GATE=1                  # 0, then re-run install.sh, removes the hook
 # GATE_MAX_JOBS=2         # heavy jobs at once; one may always run unless memory pressure is critical
-# GATE_WAIT_S=240         # how long a command is held before the session is told to retry later
+# GATE_WAIT_S=1500        # how long a command waits in the queue before the session is told to keep waiting itself
