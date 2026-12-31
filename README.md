@@ -83,7 +83,7 @@ In the HTML report (a notification click opens it), every recommendation has a *
 - `auto` (the default): a new Herdr tab named "mac-tidy: close" in your current space, else iTerm, else Terminal;
 - or `herdr`, `iterm`, `terminal`, or `none` (copy the prompt to the clipboard instead).
 
-The session starts in `CLAUDE_CWD` (your home folder). The buttons are `mac-tidy://` links handled by the mac-tidy app. A link carries only the run time and the item number, and the prompt is built from mac-tidy's own records, so no other web page can feed Claude a prompt this way. The report also has a Copy button beside each command, "Copy all commands" and "Copy for Claude".
+The session starts in `CLAUDE_CWD` (your home folder). The buttons are `mac-tidy://` links handled by the mac-tidy app. A link carries only the run time and the item number, and the prompt is built from mac-tidy's own records, so no other web page can feed Claude a prompt this way. The report also has a Copy button beside each command and "Copy all commands".
 
 ## Warnings and emergencies
 
