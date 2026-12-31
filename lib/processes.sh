@@ -13,9 +13,9 @@ pantsd_busy_now() { # pantsd_busy_now <pid> <buildroot>
   pgrep -P "$1" >/dev/null 2>&1 && return 0
   [[ $(grep -E 'handling request|request completed' "$2/.pants.d/workdir/pants.log" 2>/dev/null | tail -1) == *"handling request"* ]]
 }
-tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
-  local idle_min=$1 max=$2 pid et rss cmd root age line last ago busy nbusy=0 nlive extra
-  : >"$TMP/pantsd-idle"
+tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep even if busy]
+  local idle_min=$1 max=$2 hard=${3:-} pid et rss cmd root age line last ago busy nbusy=0 nlive extra
+  : >"$TMP/pantsd-idle"; : >"$TMP/pantsd-busy"; : >"$TMP/pantsd-stopped"
   awk -F'\t' '$6 ~ /^pantsd \[/ {print $1"|"$3"|"$4"|"$6}' "$TMP/procs" >"$TMP/pantsd"
   while IFS='|' read -r pid et rss cmd; do
     root=${cmd#pantsd [}; root=${root%]*}; root=${root%"${root##*[![:space:]]}"}
@@ -26,7 +26,10 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
     fi
     # Busy: a child process (tests, tools), a Pants client in this buildroot, or a request still open in the log.
     busy=$(awk -F'\t' -v r="$root" -v me="$pid" "\$2==me || (\$1!=me && ($PANTS_CLIENT) && (\$5==r || index(\$5, r\"/\")==1))" "$TMP/procs" | head -1)
-    if [ -n "$busy" ]; then keep "pantsd $(basename "$root"): a Pants run is in progress"; nbusy=$((nbusy + 1)); continue; fi
+    if [ -n "$busy" ]; then
+      keep "pantsd $(basename "$root"): a Pants run is in progress"; nbusy=$((nbusy + 1))
+      printf '%s|%s|%s|%s\n' "$age" "$pid" "$rss" "$root" >>"$TMP/pantsd-busy"; continue
+    fi
     line=$(grep -E 'handling request|request completed' "$root/.pants.d/workdir/pants.log" 2>/dev/null | tail -1)
     last=$(cut -c1-8 <<<"$line")
     if [ -n "$last" ]; then
@@ -34,7 +37,8 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
       [ "$ago" -lt 0 ] && ago=$((ago + 86400))
       [ "$ago" -gt "$age" ] && ago=$age
       if [[ $line == *"handling request"* ]] && [ "$ago" -lt 21600 ]; then
-        keep "pantsd $(basename "$root"): request open for $((ago / 60)) min"; nbusy=$((nbusy + 1)); continue
+        keep "pantsd $(basename "$root"): request open for $((ago / 60)) min"; nbusy=$((nbusy + 1))
+        printf '%s|%s|%s|%s\n' "$age" "$pid" "$rss" "$root" >>"$TMP/pantsd-busy"; continue
       fi
     else
       ago=$age
@@ -54,7 +58,28 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep>
     while IFS='|' read -r ago pid rss root; do
       if pantsd_busy_now "$pid" "$root"; then keep "pantsd $(basename "$root"): became busy"; continue; fi
       act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), idle $((ago / 60)) min; $nlive running, limit $max, $(mb "$rss") MB)" kill_gently "$pid" "pantsd"
+      echo "$pid" >>"$TMP/pantsd-stopped"
     done <"$TMP/pantsd-cap"
+  fi
+
+  # About to stall: running checks are cheaper to rerun than a frozen Mac. Stop the newest daemons (least work lost)
+  # with everything they started, until at most <hard> are left.
+  if [ -n "$hard" ] && [ "$hard" -gt 0 ]; then
+    local alive stopped=""
+    alive=$((nlive - $(wc -l <"$TMP/pantsd-stopped")))
+    extra=$((alive - hard))
+    if [ "$extra" -gt 0 ]; then
+      # Recently used but idle ones first (no work lost), then busy ones, newest first.
+      { sort -t'|' -k1,1nr "$TMP/pantsd-idle"; sort -t'|' -k1,1n "$TMP/pantsd-busy"; } >"$TMP/pantsd-hard"
+      while IFS='|' read -r age pid rss root; do
+        [ "$extra" -gt 0 ] || break
+        grep -qx "$pid" "$TMP/pantsd-stopped" && continue
+        extra=$((extra - 1))
+        act pantsd "$(mb "$rss")" "stop pantsd $pid ($(basename "$root"), any running check will need a rerun; Mac about to stall, $alive running, limit $hard)" kill_tree "$pid" "pantsd"
+        stopped+="${stopped:+, }$(basename "$root")"
+      done <"$TMP/pantsd-hard"
+      [ -n "$stopped" ] && keep "rerun the Pants checks that were stopped in: $stopped"
+    fi
   fi
 
   # Orphaned Pants clients hold ~/.cache/pants/lmdb_store and make every new Pants run hang.
@@ -195,8 +220,10 @@ flag_heavy() {
 
 tidy_processes() { # tidy_processes <factor>: 1 on schedule, 2 when memory is low (halves the waits)
   local factor=${1:-1} pidle=$PANTSD_IDLE_MIN pmax=$PANTSD_MAX
+  local hard=""
   [ "$factor" -gt 1 ] && { pidle=$PANTSD_IDLE_MIN_WATCH; pmax=$PANTSD_MAX_WATCH; }
-  tidy_pants "$pidle" "$pmax"
+  [ "$factor" -gt 2 ] && [ "$EMERGENCY_STOP_BUSY" = 1 ] && hard=$PANTSD_MAX_EMERGENCY
+  tidy_pants "$pidle" "$pmax" "$hard"
   tidy_background "$factor"
   tidy_apps "$factor"
 }

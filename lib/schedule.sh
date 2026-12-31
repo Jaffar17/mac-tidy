@@ -61,6 +61,11 @@ record_swap() {
 }
 # Growth over the last WATCH_EVERY_MIN minutes: newest minus lowest.
 swap_growth_mb() { awk 'NR==1 || $2<lo {lo=$2} {last=$2} END{print (NR ? last-lo : 0)}' "$STATE/swap.hist" 2>/dev/null || echo 0; }
+# About to stall: critical pressure, or swap past three quarters of RAM and still rising. 30 Dec and 31 Dec froze at 14-16 GB.
+emergency() {
+  [ "$(mem_pressure)" -ge 4 ] || { [ "$(swap_used_mb)" -ge "$(emergency_swap_mb)" ] && [ "$(swap_growth_mb)" -gt 0 ]; }
+}
+emergency_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((EMERGENCY_COOLDOWN_MIN * 60)) ]; }
 watch_cooled() { [ $((NOW - $(cat "$STATE/last-watch" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }
 digest_due() {
   [ -n "$DIGEST_AT" ] || return 1

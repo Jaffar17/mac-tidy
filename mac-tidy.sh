@@ -50,13 +50,13 @@ memory_run() {
   log "low memory: free ${FREE_BEFORE}%, pressure $(mem_pressure)"
   snapshot_procs 0
   sample_all
-  [ "$STEP_PROCESSES" = 1 ] && tidy_processes 2
+  [ "$STEP_PROCESSES" = 1 ] && tidy_processes "${FACTOR:-2}"
   [ "$STEP_CONTAINERS" = 1 ] && tidy_containers 2
   snapshot_procs 0
   flag_heavy
   record_run
   [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-warn"
-  LEVEL=2 summary "Mac low on memory"
+  if [ "${FACTOR:-2}" -gt 2 ]; then LEVEL=3 summary "Mac about to stall"; else LEVEL=2 summary "Mac low on memory"; fi
 }
 
 # Warning zone: nothing to clean, but tell the user what is heavy while there is still room to act.
@@ -84,6 +84,8 @@ tick() {
   fi
   if run_due; then
     mark_run_slot; TRIGGER=schedule; full_run
+  elif emergency && emergency_cooled; then
+    TRIGGER=emergency; FACTOR=3 memory_run
   elif memory_low && watch_cooled; then
     TRIGGER=low-memory; memory_run
   elif flag_zone && warn_due; then
@@ -98,7 +100,7 @@ show_config() {
   for v in RUN_EVERY_MIN RUN_WINDOW RUN_DAYS WATCH_EVERY_MIN WATCH_FREE_PCT WATCH_SWAP_GB WATCH_SWAP_GROWTH_MB WATCH_COOLDOWN_MIN DIGEST_AT \
     STEP_PROCESSES STEP_CONTAINERS STEP_WORKTREES ACTIVE_WINDOW_MIN IDLE_CPU_PCT \
     BG_CLEAN_MIN_MB BG_IDLE_MIN BG_ORPHAN_ACTION DEV_DAEMONS APP_AUTO_QUIT APP_QUIT_IDLE_H APP_QUIT_MIN_MB APP_NEVER_QUIT \
-    FLAG_APP_MB FLAG_PROC_MB FLAG_ACTIVE_FREE_PCT FLAG_SWAP_GB FLAG_REPEAT_H PROTECT_PROCESSES PANTSD_IDLE_MIN PANTSD_IDLE_MIN_WATCH PANTSD_MAX PANTSD_MAX_WATCH PANTSD_CAP_MIN_IDLE PANTS_ORPHAN_MAX_H \
+    FLAG_APP_MB FLAG_PROC_MB FLAG_ACTIVE_FREE_PCT FLAG_SWAP_GB FLAG_REPEAT_H PROTECT_PROCESSES PANTSD_IDLE_MIN PANTSD_IDLE_MIN_WATCH EMERGENCY_STOP_BUSY PANTSD_MAX_EMERGENCY EMERGENCY_SWAP_GB EMERGENCY_COOLDOWN_MIN PANTSD_MAX PANTSD_MAX_WATCH PANTSD_CAP_MIN_IDLE PANTS_ORPHAN_MAX_H \
     CONTAINER_ACTION CONTAINER_IDLE_MIN CONTAINER_IDLE_CPU_PCT PROTECT_CONTAINERS PROTECT_RESTART_ALWAYS \
     TESTCONTAINER_EXITED_H TESTCONTAINER_RUNNING_H DOCKER_LOCK_GLOB RUNTIME_IDLE_FLAG_H \
     COLIMA_CPU COLIMA_MEMORY COLIMA_MAX_UPTIME_H COLIMA_MIN_AVAIL_PCT COLIMA_IGNORE_CONTAINERS \

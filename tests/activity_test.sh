@@ -124,4 +124,24 @@ ok "busy daemons are never picked" '! printf "%s\n" "${DONE[@]}" | grep -qE "pan
 DONE=(); tidy_pants 30 1
 stops=$(printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | grep -o 'stop pantsd 10[0-9]' | sort | tr '\n' ' ')
 ok "a daemon used in the last 5 min is kept even over the limit" '[ "$stops" = "stop pantsd 103 stop pantsd 104 stop pantsd 106 " ]'
+
+# Emergency: busy daemons go too, newest first, until 2 are left; their children go with them.
+for i in 1 2 3 4 5 6; do printf '10%s\t1\t0%s:00:00\t2097152\t\tpantsd [%s]\t501\t??\t0\tpantsd\t0\n' "$i" "$i" "$W/r$i"; done >"$TMP/procs"
+printf '1101\t101\t00:10\t1024\t\t/usr/bin/python3 -m pytest\t501\t??\t0\tpython3\t0\n1102\t102\t00:10\t1024\t\t/usr/bin/python3 -m pytest\t501\t??\t0\tpython3\t0\n' >>"$TMP/procs"
+DONE=(); tidy_pants 30 4 2
+hard=$(printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | grep 'about to stall' | grep -o 'pantsd 10[0-9]' | sort | tr '\n' ' ')
+ok "emergency stops recently used idle daemons first, down to 2" '[ "$hard" = "pantsd 104 pantsd 105 " ]'
+DONE=(); tidy_pants 30 4 1
+hard=$(printf '%s\n' "${DONE[@]+"${DONE[@]}"}" | grep 'about to stall' | grep -o 'pantsd 10[0-9]' | tr '\n' ' ')
+ok "then busy ones, newest first, down to 1" '[ "$hard" = "pantsd 104 pantsd 105 pantsd 101 " ]'
+DONE=(); tidy_pants 30 4 ""
+ok "no busy daemon is stopped outside an emergency" '! printf "%s\n" "${DONE[@]+"${DONE[@]}"}" | grep -q "about to stall"'
+
+# Emergency trigger: critical pressure, or swap past 3/4 of RAM and still rising.
+mem_pressure() { echo "$EP"; }; swap_used_mb() { echo "$ES"; }; swap_growth_mb() { echo "$EG"; }; ram_mb() { echo 16384; }
+em() { EP=$1 ES=$2 EG=$3; emergency; }
+ok "critical pressure is an emergency" 'em 4 2000 0'
+ok "13 GB of swap and rising is an emergency" 'em 2 13000 200'
+ok "13 GB of swap that is flat is not" '! em 2 13000 0'
+ok "9 GB rising is not an emergency (low-memory run handles it)" '! em 2 9000 600'
 exit $fail

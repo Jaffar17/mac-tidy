@@ -49,6 +49,10 @@ PANTSD_IDLE_MIN_WATCH=10
 PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
 PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
 PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
+EMERGENCY_STOP_BUSY=1         # when the Mac is about to stall, stop running pantsd (newest first) beyond PANTSD_MAX_EMERGENCY
+PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun; 0 = never stop a busy pantsd
+EMERGENCY_SWAP_GB=""          # swap level that, still rising, counts as about to stall; empty = three quarters of RAM
+EMERGENCY_COOLDOWN_MIN=2      # minutes between emergency runs
 PANTS_ORPHAN_MAX_H=2
 
 # Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman)
@@ -84,7 +88,7 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 PANTSD_MAX_EMERGENCY:2 EMERGENCY_COOLDOWN_MIN:2; do
   case ${!v%%:*} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
     printf -v "${v%%:*}" %s "${v#*:}" ;;
@@ -165,6 +169,18 @@ kill_gently() { # kill_gently <pid> [command it must still be running]
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
   kill -KILL "$pid" 2>/dev/null; return 0
 }
+kill_tree() { # kill_tree <pid> <command prefix>: its descendants first, so nothing it started is left running
+  local want=$2 kids k now
+  now=$(ps -o command= -p "$1" 2>/dev/null)
+  [ -n "$now" ] || return 0
+  [ "${now:0:${#want}}" = "$want" ] || { echo "pid $1 is now a different program; left alone"; return 1; }
+  kids=$(descendants "$1")
+  for k in $kids; do kill -TERM "$k" 2>/dev/null; done
+  kill_gently "$1" "$want"
+  sleep 2; for k in $kids; do kill -KILL "$k" 2>/dev/null; done
+  return 0
+}
+descendants() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; descendants "$c"; done; }
 etime_s() { # [[dd-]hh:]mm:ss -> seconds
   local t=$1 d=0 h=0 m s a b c
   case $t in *-*) d=${t%%-*}; t=${t#*-} ;; esac
@@ -175,6 +191,7 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
 ram_mb() { echo $(($(sysctl -n hw.memsize) / 1048576)); }
+emergency_swap_mb() { if [ -n "$EMERGENCY_SWAP_GB" ]; then echo $((EMERGENCY_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 4)); fi; }
 flag_swap_mb() { if [ -n "$FLAG_SWAP_GB" ]; then echo $((FLAG_SWAP_GB * 1024)); else echo $(($(ram_mb) / 2)); fi; }
 swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }
 mb() { echo $(($1 / 1024)); } # KB -> MB
