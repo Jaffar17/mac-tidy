@@ -9,7 +9,6 @@
   <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Standard</string>
-  <key>AbandonProcessGroup</key><true/>
   <key>StandardOutPath</key><string>@HOME@/Library/Logs/mac-tidy/launchd.log</string>
   <key>StandardErrorPath</key><string>@HOME@/Library/Logs/mac-tidy/launchd.log</string>
 </dict>

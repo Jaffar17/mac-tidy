@@ -58,7 +58,7 @@ summary() { # prints the run and sends at most one notification
   elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
   elif [ "$level" -ge 2 ] && [ -n "$top" ] && { [ "$count" -gt 0 ] ||
       [ $((NOW - $(cat "$STATE/last-alarm" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }; then
-    echo "$NOW" >"$STATE/last-alarm"; notify "$title: nothing it can free" "Heaviest: $top"
+    [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-alarm"; notify "$title: nothing it can free" "Heaviest: $top"
   elif [ "$count" -gt 0 ]; then notify "$title: needs you" "Heaviest: $top"; fi
   return 0
 }

@@ -106,12 +106,65 @@ DRY=1
 
 # Claude Code gate: which commands wait for room.
 heavy() { grep -qE "$GATE_HEAVY" <<<"$1"; }
-for c in 'pants test src/python::' 'cd x && pants check ::' 'docker compose up -d' 'docker run --rm img' 'docker build .' 'colima start -p default' 'pytest -n 10' 'go test ./...' 'make test-run TEST=.' 'podman run img'; do
-  ok "gate holds: $c" "heavy '$c'"
-done
-for c in 'docker ps' 'docker logs x' 'git status' 'gh run list' 'ls -la' 'colima list' 'docker stop x'; do
-  ok "gate passes: $c" "! heavy '$c'"
-done
+while IFS= read -r c; do ok "gate holds: $c" 'heavy "$c"'; done <<'EOF'
+pants test src/python::
+cd x && pants check ::
+./pants test ::
+pants --changed-since=origin/main test
+pants fmt lint ::
+docker compose up -d
+docker compose -f x.yml up
+docker compose --profile p up -d
+docker run --rm img
+docker build .
+docker-compose up
+bash -c "docker run img"
+colima start -p default
+colima restart
+pytest -n 10
+uv run pytest tests
+python -m pytest -q
+go test ./...
+make test-run TEST=.
+make -C x test
+yarn test --changedSince=origin/dev
+pnpm --filter web run test:unit --run
+npx vitest run
+FOO=1 timeout 600 pytest
+podman run img
+EOF
+while IFS= read -r c; do ok "gate passes: $c" '! heavy "$c"'; done <<'EOF'
+docker ps
+docker logs build-1
+docker exec -it pg psql
+docker stop x
+git status
+git commit -m "pants runtime fix"
+printf 'run pytest later' > notes.txt
+echo "pytest"
+gh run list
+ls -la
+colima list
+pants list :: && git push origin x-test
+grep -r pytest src
+EOF
+
+# Gate job counting from a process table: Claude's zsh wrappers never count; a runner under pantsd or another
+# runner is part of that job.
+cat >"$TMP/ps" <<'EOF'
+100 1 /bin/zsh -c source /x/snap.sh && eval 'pytest -n 10' < /dev/null
+101 100 /usr/bin/python3 /venv/bin/pytest -n 10
+102 101 /usr/bin/python3 -c import sys;exec(eval(sys.stdin.readline()))
+110 1 /bin/zsh -c source /x/snap.sh && eval 'cd a && uv run pytest' < /dev/null
+111 110 uv run pytest
+112 111 /a/.venv/bin/python3 /a/.venv/bin/pytest
+200 1 pantsd [/w/r1]
+201 200 /cache/pex -I sandbox pytest-runner pytest
+300 1 pantsd [/w/r2]
+400 1 /bin/zsh -c source /x/snap.sh && eval 'git status' < /dev/null
+EOF
+jobs=$(MAC_TIDY_GATE_PS=$TMP/ps bash "$REPO/claude-gate.sh" --jobs 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+ok "gate counts each session's pytest once and a busy pantsd, never wrappers or idle pantsd" '[ "$jobs" = "101 112 200 " ]'
 
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
 unset -f mem_free_pct mem_pressure swap_used_mb

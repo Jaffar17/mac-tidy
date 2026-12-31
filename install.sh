@@ -20,11 +20,13 @@ claude_gate() { # claude_gate add|remove
     .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | .hooks |= map(select((.command // "") | contains("claude-gate.sh") | not)) | select(.hooks | length > 0)]
       + (if $mode == "add" then [{matcher: "Bash", hooks: [{type: "command", command: $cmd, timeout: 1800}]}] else [] end))
     | if (.hooks.PreToolUse | length) == 0 then del(.hooks.PreToolUse) else . end' "$CLAUDE_SETTINGS" >"$tmp" &&
-    cp "$CLAUDE_SETTINGS" "$CLAUDE_SETTINGS.mac-tidy.bak" && mv "$tmp" "$CLAUDE_SETTINGS" || { rm -f "$tmp"; echo "error: could not update $CLAUDE_SETTINGS" >&2; return 1; }
+    { [ -e "$CLAUDE_SETTINGS.mac-tidy.bak" ] || cp -p "$CLAUDE_SETTINGS" "$CLAUDE_SETTINGS.mac-tidy.bak"; } &&
+    cat "$tmp" >"$CLAUDE_SETTINGS" && rm -f "$tmp" || { rm -f "$tmp"; echo "error: could not update $CLAUDE_SETTINGS" >&2; return 1; }
   [ "$1" = add ] && echo "Claude Code gate on (sessions wait for memory before Docker, Pants or tests)" || echo "Claude Code gate off"
 }
 
 install() {
+  command -v jq >/dev/null || { echo "error: mac-tidy needs jq (brew install jq)" >&2; exit 1; }
   [ -f "$REPO/mac-tidy.conf" ] || { cp "$REPO/mac-tidy.conf.example" "$REPO/mac-tidy.conf"; echo "wrote mac-tidy.conf from the example: set WORKTREE_ROOTS"; }
   mkdir -p "$AGENTS" "$(dirname "$SKILL")" "$HOME/Library/Logs/mac-tidy"
   local tpl label dst body
@@ -57,7 +59,10 @@ install() {
     [ -e "$SKILL" ] || [ -L "$SKILL" ] && { echo "error: $SKILL exists and is not this repo's skill; move it first" >&2; exit 1; }
     ln -s "$REPO/skill" "$SKILL"; echo "linked ${SKILL#"$HOME"/}"
   fi
-  if (. "$REPO/lib/core.sh" >/dev/null 2>&1; [ "${GATE:-1}" = 1 ]); then claude_gate add; else claude_gate remove; fi
+  local gate; gate=$(set +eu; . "$REPO/lib/core.sh" >/dev/null 2>&1; echo "${GATE:-1}")
+  if [ "$gate" = 0 ]; then claude_gate remove; else claude_gate add; fi
+  [ "$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null)" = "$(git -C "$REPO" rev-parse --git-dir 2>/dev/null)" ] ||
+    echo "note: installed from a git worktree ($REPO); re-run install.sh from the main checkout once it is merged"
 }
 
 uninstall() {

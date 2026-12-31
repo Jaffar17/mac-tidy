@@ -1,52 +1,79 @@
 #!/bin/bash
 # Claude Code PreToolUse hook: before a session starts Docker, Pants or test work, wait until the Mac has room.
 # Waiting sessions queue first come, first served, and the hook lets each through as soon as there is room,
-# so nobody has to retry by hand. Light commands (docker ps, git, ls...) pass at once.
+# so nobody has to retry by hand. Light commands (docker ps, git, ls...) pass at once. Any failure lets the
+# command run: a broken gate must never block a session.
 #   claude-gate.sh          the hook: reads the hook JSON on stdin; exit 0 runs the command, exit 2 = keep waiting
 #   claude-gate.sh --wait   wait in the queue for room (at most GATE_RETRY_WAIT_S), for a session to run before a retry
+#   claude-gate.sh --jobs   list the heavy jobs it counts right now
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")" && pwd)
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-WAIT_ONLY=0
-if [ "${1:-}" = --wait ]; then WAIT_ONLY=1; cmd="(waiting for room)"
-else cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null); [ -n "$cmd" ] || exit 0; fi
+MODE=hook cmd=""
+case ${1:-} in
+  --wait) MODE=wait; cmd="(waiting for room)" ;;
+  --jobs) MODE=jobs ;;
+  *)
+    cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+    # Cheap word check before loading anything: most commands are light.
+    grep -qE 'docker|colima|nerdctl|podman|pants|pytest|py\.test|go +test|make|yarn|pnpm|npm|jest|vitest' <<<"$cmd" || exit 0 ;;
+esac
 
-for f in core schedule; do . "$REPO/lib/$f.sh"; done
+for f in core schedule; do . "$REPO/lib/$f.sh" || exit 0; done
 TRIGGER=gate
 [ -n "${MAC_TIDY_GATE_WAIT_S:-}" ] && GATE_WAIT_S=$MAC_TIDY_GATE_WAIT_S   # for tests
 [ "$GATE" = 1 ] || exit 0
-[ "$WAIT_ONLY" = 1 ] || grep -qE "$GATE_HEAVY" <<<"$cmd" || exit 0
-[ "$WAIT_ONLY" = 1 ] && GATE_WAIT_S=$GATE_RETRY_WAIT_S
+[ "$MODE" = hook ] && { grep -qE "$GATE_HEAVY" <<<"$cmd" || exit 0; }
+[ "$MODE" = wait ] && GATE_WAIT_S=$GATE_RETRY_WAIT_S
 NOW=$(date +%s)
-HELD=$STATE/gate/held QUEUE=$STATE/gate/queue
-mkdir -p "$HELD" "$QUEUE"
-TICKET="$QUEUE/$NOW.$$"
-: >"$TICKET"; trap 'rm -f "$TICKET"' EXIT
+HELD=$STATE/gate/held QUEUE=$STATE/gate/queue LOCKD=$STATE/gate/lock
+mkdir -p "$HELD" "$QUEUE" || exit 0
 
-# Heavy work running now: busy pantsd, Docker builds/runs, test runners (pytest workers count once), plus
-# commands this gate let through in the last GATE_HOLD_S that may not have started their processes yet.
-running_jobs() {
-  [ -n "${MAC_TIDY_GATE_NO_PS:-}" ] || ps -axo pid=,ppid=,command= | awk '
-    # under(p): an ancestor is pantsd or another test runner, so this one is already counted.
-    function under(p,  q, i) { q = par[p]; for (i = 0; i < 8 && q > 1; i++) { if (cmd[q] ~ /^pantsd \[|pytest/) return 1; q = par[q] } return 0 }
+# Real heavy jobs: busy pantsd (one with children), Docker builds/runs, test runners. A runner under pantsd or
+# under another runner is part of that job. Shell wrappers (Claude runs commands as zsh -c '...') are ignored.
+real_jobs() {
+  { if [ -n "${MAC_TIDY_GATE_PS:-}" ]; then cat "$MAC_TIDY_GATE_PS"; else ps -axo pid=,ppid=,command=; fi; } | awk '
+    function wrapper(c) { return c ~ /^(\/bin\/|\/usr\/bin\/)?(zsh|bash|sh) (-[a-z]+ )*-c / }
+    function runner(c) {
+      return c ~ /(^|\/)(pytest|py\.test)( |$)/ || c ~ /(^|\/)python[0-9.]*( -[^ ]+)* (-m pytest|[^ ]*\/(pytest|py\.test))( |$)/ ||
+             c ~ /(^|\/)go test( |$)/ || c ~ /(^|\/)(jest|vitest)( |$)/ || c ~ /(^|\/)node( -[^ ]+)* [^ ]*\/(jest|vitest)(\.[mc]?js)?( |$)/ ||
+             c ~ /(^|\/)docker(-compose)?( +-[^ ]+( [^- ][^ ]*)?)* +((compose|buildx)( +-[^ ]+( [^- ][^ ]*)?)* +)?(run|build|up)( |$)/
+    }
+    function under(p,  q, i) {
+      q = par[p]
+      for (i = 0; i < 12 && q > 1; i++) { if (cmd[q] ~ /^pantsd \[/ || (!wrapper(cmd[q]) && runner(cmd[q]))) return 1; q = par[q] }
+      return 0
+    }
     { pid=$1; ppid=$2; $1=$2=""; sub(/^ +/, ""); cmd[pid]=$0; par[pid]=ppid }
     END {
+      for (p in cmd) if (cmd[p] ~ /^pantsd \[/) pd[p]=1
       for (p in cmd) {
         c = cmd[p]
-        if (c ~ /^pantsd \[/) { pd[p]=1; continue }
-        if (c ~ /(^|\/)docker(-compose)? +(compose +)?(run|build|up|buildx)( |$)/ || c ~ /(^|\/)go test( |$)/ ||
-            (c ~ /(^|[\/ ])(pytest|py\.test)( |$)/ && !under(p)))
-          print "job " p " " substr(c, 1, 80)
+        if (p in pd || wrapper(c)) continue
+        if (par[p] in pd && !(par[p] in seen)) { seen[par[p]]=1; print par[p] " " substr(cmd[par[p]], 1, 90) }
+        else if (runner(c) && !under(p)) print p " " substr(c, 1, 90)
       }
-      for (p in cmd) if (par[p] in pd && !(par[p] in seen)) { seen[par[p]]=1; print "job " par[p] " " substr(cmd[par[p]], 1, 80) }
-    }'
-  local r
+    }' | sort -u -k1,1
+}
+
+# Commands let through recently whose processes have not shown up yet. Each records how many jobs there would
+# be once it started; it is dropped as soon as that many are running, or after GATE_HOLD_S.
+held_jobs() { # held_jobs <real job count>
+  local r t want c
   for r in "$HELD"/*; do
     [ -f "$r" ] || continue
-    if [ $((NOW - $(stat -f %m "$r"))) -lt "$GATE_HOLD_S" ]; then echo "reserved $(basename "$r") $(cat "$r")"; else rm -f "$r"; fi
+    t=$(stat -f %m "$r" 2>/dev/null) || continue
+    IFS='|' read -r want c <"$r"
+    if [ $((NOW - t)) -ge "$GATE_HOLD_S" ] || [ "$1" -ge "${want:-0}" ] 2>/dev/null; then rm -f "$r"; continue; fi
+    echo "held $(basename "$r") ${c:0:90}"
   done
 }
+
+if [ "$MODE" = jobs ]; then real_jobs; held_jobs "$(real_jobs | grep -c .)"; exit 0; fi
+
+TICKET="$QUEUE/$NOW.$$"
+: >"$TICKET"; trap 'rm -f "$TICKET"; [ "$(cat "$LOCKD/pid" 2>/dev/null)" = $$ ] && rm -rf "$LOCKD"' EXIT
 
 # Sessions queued before this one and still waiting (tickets of hooks that died are dropped).
 ahead() {
@@ -58,26 +85,45 @@ ahead() {
   done
   echo "$n"
 }
+# One hook at a time between counting and reserving, so two cannot take the same free slot.
+lock() {
+  local i holder
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    mkdir "$LOCKD" 2>/dev/null && { echo $$ >"$LOCKD/pid"; return 0; }
+    holder=$(cat "$LOCKD/pid" 2>/dev/null)
+    [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && rm -rf "$LOCKD"
+    sleep 0.3
+  done
+  return 1
+}
+unlock() { rm -rf "$LOCKD"; }
 
 tight_reason() {
-  if [ "$(mem_pressure)" -ge 4 ]; then echo "memory pressure is critical"
-  elif flag_zone || memory_low; then echo "memory is tight (swap $(( $(swap_used_mb) / 1024 )) GB, free $(mem_free_pct)%)"
+  local p; p=$(mem_pressure)
+  if [ "$p" -ge 4 ]; then echo "memory pressure is critical"
+  elif memory_low || { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge "$(flag_swap_mb)" ]; }; then
+    echo "memory is tight (swap $(( $(swap_used_mb) / 1024 )) GB, free $(mem_free_pct)%)"
   fi
 }
 
 waited=0 jobs="" reason="" n=0 a=0
 while :; do
-  jobs=$(running_jobs | sort -u -k2,2)
-  n=$(grep -c . <<<"$jobs")
-  reason=$(tight_reason)
-  a=$(ahead)
-  # Room for this one once those queued earlier have theirs. One heavy job may always run unless memory
-  # pressure is critical, so the sessions never all wait on each other.
-  if { [ -z "$reason" ] && [ $((n + a)) -lt "$GATE_MAX_JOBS" ]; } || { [ "$n" -eq 0 ] && [ "$a" -eq 0 ] && [ "$(mem_pressure)" -lt 4 ]; }; then
-    if [ "$WAIT_ONLY" = 1 ]; then echo "mac-tidy: there is room now; run your command."; exit 0; fi
-    printf '%s\n' "${cmd:0:80}" >"$HELD/$$.$NOW"
-    [ "$waited" -gt 0 ] && log "let a Claude session through after $((waited / 60)) min: ${cmd:0:100}"
-    exit 0
+  if lock; then
+    real=$(real_jobs); nr=$(grep -c . <<<"$real")
+    jobs=$(printf '%s\n%s\n' "$real" "$(held_jobs "$nr")" | grep .)
+    n=$(grep -c . <<<"$jobs")
+    reason=$(tight_reason)
+    a=$(ahead)
+    # Room once those queued earlier have theirs. One heavy job may always run unless memory pressure is
+    # critical, so the sessions never all wait on each other.
+    if { [ -z "$reason" ] && [ $((n + a)) -lt "$GATE_MAX_JOBS" ]; } || { [ "$n" -eq 0 ] && [ "$a" -eq 0 ] && [ "$(mem_pressure)" -lt 4 ]; }; then
+      if [ "$MODE" = wait ]; then unlock; echo "mac-tidy: there is room now; run your command."; exit 0; fi
+      printf '%s|%s\n' "$((nr + 1 + $(grep -c '^held' <<<"$jobs")))" "${cmd//$'\n'/ }" >"$HELD/$NOW.$$"
+      unlock
+      [ "$waited" -gt 0 ] && log "let a Claude session through after $((waited / 60)) min: ${cmd:0:100}"
+      exit 0
+    fi
+    unlock
   fi
   [ "$waited" -ge "$GATE_WAIT_S" ] && break
   sleep 10; waited=$((waited + 10)); NOW=$(date +%s)
@@ -85,7 +131,7 @@ done
 
 why=${reason:-"$n heavy jobs are already running (limit $GATE_MAX_JOBS)"}
 [ "$a" -gt 0 ] && why+="; $a session(s) queued ahead of you"
-if [ "$WAIT_ONLY" = 1 ]; then echo "mac-tidy: still no room ($why). Run this again, then your command."; exit 0; fi
+if [ "$MODE" = wait ]; then echo "mac-tidy: still no room ($why). Run this again, then your command."; exit 0; fi
 log "a Claude session is still waiting after $((waited / 60)) min (${why}): ${cmd:0:100}"
 {
   echo "mac-tidy: this needs memory the Mac does not have yet: $why."

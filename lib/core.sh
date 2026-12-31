@@ -50,7 +50,7 @@ PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 G
 PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
 PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
 EMERGENCY_STOP_BUSY=1         # when the Mac is about to stall, stop running pantsd (newest first) beyond PANTSD_MAX_EMERGENCY
-PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun
+PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun; 0 = never stop a busy pantsd
 EMERGENCY_SWAP_GB=""          # swap level that, still rising, counts as about to stall; empty = three quarters of RAM
 EMERGENCY_COOLDOWN_MIN=2      # minutes between emergency runs
 PANTS_ORPHAN_MAX_H=2
@@ -70,7 +70,7 @@ GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless me
 GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
 GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
 GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
-GATE_HEAVY='(^|[;&|(`[:space:]])(docker(-compose)?[[:space:]]+([a-z-]+[[:space:]]+)?(run|build|up|start|exec|buildx)|colima[[:space:]]+start|nerdctl[[:space:]]+(run|build|compose)|podman[[:space:]]+(run|build)|pants[[:space:]].*(test|check|lint|package|run)|pytest|go[[:space:]]+test|make[[:space:]]+[a-z-]*test)'
+GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest)([[:space:]]|$|[;&|)\'"])'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
 COLIMA_CPU=""                 # set both to enforce a Colima cap
 COLIMA_MEMORY=""              # GiB
@@ -95,12 +95,15 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2; do
-  case ${!v%%:*} in '' | *[!0-9]* | 0)
-    [ -t 2 ] && echo "mac-tidy: ${v%%:*} must be a whole number above 0, using ${v#*:}" >&2
-    printf -v "${v%%:*}" %s "${v#*:}" ;;
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+  _n=${v%%:*}
+  case ${!_n} in '' | *[!0-9]* | 0)
+    [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
+    printf -v "$_n" %s "${v#*:}" ;;
   esac
 done
+case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=2 ;; esac
+[ "$GATE_WAIT_S" -gt 1700 ] && GATE_WAIT_S=1700   # the hook is given 1800 s
 
 STATE=${MAC_TIDY_STATE:-$HOME/.local/state/mac-tidy}
 LOGDIR=${MAC_TIDY_LOGDIR:-$HOME/Library/Logs/mac-tidy}
