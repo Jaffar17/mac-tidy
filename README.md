@@ -48,7 +48,7 @@ Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.js
 
 **Emergency.** When the Mac is about to stall (macOS reports critical memory pressure, or swap is past three quarters of RAM and climbing fast under pressure), mac-tidy runs at once, at most every 2 minutes, and goes further than usual: it stops `pantsd` beyond `PANTSD_MAX_EMERGENCY` (2) even mid-check, recently used idle ones first and then the newest busy ones, with everything they started. The checks they were running fail and need a rerun; the notification names the worktrees. Set `EMERGENCY_STOP_BUSY=0` to turn emergency runs off.
 
-Notifications come from a small native `mac-tidy` app (`notifier/main.swift`, built with the Xcode command line tools on first use into `~/Library/Application Support/mac-tidy/`). macOS asks once whether it may send notifications; clicking one opens the report. `./mac-tidy.sh config` shows whether notifications are allowed.
+Notifications come from a small native `mac-tidy` app (`notifier/main.swift`, built with the Xcode command line tools on first use into `~/Library/Application Support/mac-tidy/`). macOS asks once whether it may send notifications; clicking one opens the report. `./mac-tidy.sh config` shows whether notifications are allowed. If they are turned off in System Settings, mac-tidy logs that and still shows each one through Script Editor, until they are turned back on.
 
 In Claude Code, the `/mac-tidy` skill does all of this on request ("why is my Mac slow", "mac tidy stats").
 

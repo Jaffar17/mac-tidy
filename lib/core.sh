@@ -157,10 +157,15 @@ PLIST
 notify() { # notify <title> <message>
   [ "$DRY" = 1 ] && return 0
   # Through LaunchServices, not as a child: launchd kills a job's leftover processes when the tick exits.
+  # Turned off in System Settings: say so in the log and still show it the plain way, so nothing goes silent.
+  local off=0
+  [[ $(cat "$NOTIFY_DIR/status" 2>/dev/null) == denied* ]] && off=1
   if build_notifier; then
     rm -f "$NOTIFY_DIR/status"
-    open -g -n -a "$NOTIFY_APP" --args --notify "$1" "$2" >/dev/null 2>&1 && return 0
+    open -g -n -a "$NOTIFY_APP" --args --notify "$1" "$2" >/dev/null 2>&1 && [ "$off" = 0 ] && return 0
   fi
+  # Still tried above, so turning them back on is noticed at the next notification.
+  [ "$off" = 1 ] && log "notifications for mac-tidy are off (System Settings > Notifications > mac-tidy); shown via Script Editor instead"
   osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
 }
 notify_status() { build_notifier && "$NOTIFY_BIN" --status 2>/dev/null || echo "unavailable (no swiftc)"; }
