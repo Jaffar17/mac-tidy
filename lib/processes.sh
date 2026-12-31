@@ -93,11 +93,8 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep e
 
 # ---------- Background processes ----------
 # Detached = no terminal, parent gone (adopted by launchd) and not a launchd job or app.
-# Build daemons in DEV_DAEMONS are stopped when idle; any other detached process (a nohup job, a local server)
-# is only flagged unless BG_ORPHAN_ACTION=stop. Something with a live parent is never touched here.
-tidy_background() {
-  local factor=$1 min_idle pid rss kind grp cmd idle
-  min_idle=$((BG_IDLE_MIN * 60 / factor))
+# Detached processes into $TMP/bg: pid|kb|daemon or orphan|program|command|daemon name. Never one with a live parent.
+classify_background() {
   awk -F'\t' -v me="$ME" -v min=$((BG_CLEAN_MIN_MB * 1024)) -v prot="^(${PROTECT_PROCESSES})\$" -v dev="^(${DEV_DAEMONS})\$" '
     FILENAME==ARGV[1] {ld[$1]=1; next}
     FILENAME==ARGV[2] {ap[$1]=1; next}
@@ -106,8 +103,8 @@ tidy_background() {
     {
       n=split($6, w, " "); b=w[1]; sub(/.*\//, "", b)
       if (b ~ prot) next
-      kind="orphan"; main=""
-      if (b ~ dev) kind="daemon"
+      kind="orphan"; main=""; dn=""
+      if (b ~ dev) {kind="daemon"; dn=b}
       else {   # interpreters: judge only by the main class, module or script, never other arguments
         skip=0
         for (i=2; i<=n; i++) {
@@ -119,19 +116,53 @@ tidy_background() {
           main=t; break
         }
         if (b !~ /^(java|python[0-9.]*|node)$/) main=""
-        if (main!="") { m=split(main, q, /[.\/]/); last=q[m]; if (m>1 && last ~ /^(js|py|jar)$/) last=q[m-1]; if (last ~ dev) kind="daemon" }
+        if (main!="") { m=split(main, q, /[.\/]/); last=q[m]; if (m>1 && last ~ /^(js|py|jar)$/) last=q[m-1]; if (last ~ dev) {kind="daemon"; dn=last} }
       }
-      print $1"|"$4"|"kind"|"b"|"substr($6, 1, 60)
+      c=substr($6, 1, 60); gsub(/\|/, " ", c); print $1"|"$4"|"kind"|"b"|"c"|"dn
     }' "$TMP/launchd-pids" "$TMP/app-pids" "$TMP/procs" >"$TMP/bg"
-  while IFS='|' read -r pid rss kind grp cmd; do
+}
+
+# Any detached process other than a dev daemon (a nohup job, a local server) is only flagged unless BG_ORPHAN_ACTION=stop.
+tidy_background() {
+  local factor=$1 min_idle pid rss kind grp cmd dn idle
+  min_idle=$((BG_IDLE_MIN * 60 / factor))
+  classify_background
+  while IFS='|' read -r pid rss kind grp cmd dn; do
+    [ "$kind" = orphan ] || continue
     idle=$(idle_s "$pid")
     [ "$idle" -ge "$min_idle" ] || continue
-    if [ "$kind" = daemon ] || [ "$BG_ORPHAN_ACTION" = stop ]; then
+    if [ "$BG_ORPHAN_ACTION" = stop ]; then
       act process "$(mb "$rss")" "stop $grp $pid (detached, idle $((idle / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
     else
       flag "$grp $pid" "$(mb "$rss")" "detached, idle $((idle / 60)) min" "stop it if you no longer need it: $cmd" "kill $pid"
     fi
   done <"$TMP/bg"
+  tidy_daemons "$factor"
+}
+
+# Dev daemons in DEV_DAEMONS: stopped after DAEMON_IDLE_MIN idle; beyond DAEMON_MAX of one kind the longest idle
+# go first, never one used in the last DAEMON_CAP_MIN_IDLE minutes.
+tidy_daemons() { # tidy_daemons <factor>
+  local factor=${1:-1} min_idle pid rss kind grp cmd dn idle count
+  min_idle=$((DAEMON_IDLE_MIN * 60 / factor))
+  [ -s "$TMP/bg" ] || classify_background
+  : >"$TMP/daemons"
+  while IFS='|' read -r pid rss kind grp cmd dn; do
+    [ "$kind" = daemon ] || continue
+    idle=$(idle_s "$pid")
+    if [ "$idle" -ge "$min_idle" ]; then
+      act process "$(mb "$rss")" "stop $dn $pid (idle $((idle / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
+    else
+      printf '%s|%s|%s|%s|%s\n' "$dn" "$idle" "$pid" "$rss" "$cmd" >>"$TMP/daemons"
+    fi
+  done <"$TMP/bg"
+  sort -t'|' -k1,1 -k2,2nr "$TMP/daemons" >"$TMP/daemons.sorted"
+  awk -F'|' -v max="$DAEMON_MAX" -v floor=$((DAEMON_CAP_MIN_IDLE * 60)) '
+    NR==FNR {n[$1]++; next}
+    n[$1] - max - stopped[$1] > 0 && $2 >= floor {stopped[$1]++; print $0"|"n[$1]}' "$TMP/daemons.sorted" "$TMP/daemons.sorted" >"$TMP/daemons-cap"
+  while IFS='|' read -r dn idle pid rss cmd count; do
+    act process "$(mb "$rss")" "stop $dn $pid (idle $((idle / 60)) min; $count running, limit $DAEMON_MAX, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
+  done <"$TMP/daemons-cap"
 }
 
 # ---------- Apps ----------

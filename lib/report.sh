@@ -81,7 +81,7 @@ stats() {
     def cnt(c): [.[].done[] | select(.cat == c)] | length;
     def sum(c): [.[].done[] | select(.cat == c) | .mb] | add // 0;
     if length == 0 then "  no runs yet" else
-    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory" or .trigger=="emergency")] | length) low memory, \([.[] | select(.trigger=="warning")] | length) warnings, \([.[] | select(.trigger=="manual")] | length) manual)",
+    "  runs               \(length) (\([.[] | select(.trigger=="schedule")] | length) scheduled, \([.[] | select(.trigger=="low-memory" or .trigger=="emergency")] | length) low memory, \([.[] | select(.trigger=="warning")] | length) warnings, \([.[] | select(.trigger=="daemons")] | length) daemon checks, \([.[] | select(.trigger=="manual")] | length) manual)",
     "  memory freed       \([.[].freed_mb] | add | gb)",
     "  processes stopped  \(cnt("pantsd") + cnt("process")) (\(sum("pantsd") + sum("process") | gb))",
     "  apps quit          \(cnt("app")) (\(sum("app") | gb))",

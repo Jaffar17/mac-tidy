@@ -25,7 +25,7 @@ IDLE_CPU_PCT=1              # below this average CPU between checks counts as id
 
 # ---- Processes and apps ----
 BG_CLEAN_MIN_MB=300         # detached processes at least this big...
-BG_IDLE_MIN=60              # ...idle this long: build daemons (DEV_DAEMONS) are stopped
+BG_IDLE_MIN=60              # ...idle this long (detached processes other than dev daemons)
 BG_ORPHAN_ACTION=flag       # flag | stop: any other detached process (nohup job, local server)
 APP_AUTO_QUIT=0             # 1 = quit apps you haven't used (like ⌘Q: unsaved work makes the app ask, nothing is lost)
 APP_QUIT_IDLE_H=4           # not used for this many hours
@@ -39,6 +39,13 @@ FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this %,
                             # or swap climbs fast under memory pressure
 PANTSD_MAX=3                # most Pants daemons running at once (each holds 2-5 GB); the longest idle go first,
                             # never one used in the last PANTSD_CAP_MIN_IDLE (5) minutes
+# PANTSD_IDLE_MIN=30        # stop a Pants daemon unused this many minutes
+# PANTSD_CAP_MIN_IDLE=5     # PANTSD_MAX never stops one used in the last this many minutes
+# Dev daemons (pantsd above, and DEV_DAEMONS below: Gradle, Kotlin, Bazel, nx, dmypy...):
+# DAEMON_CHECK_EVERY_MIN=5  # how often their idle rules and limits are applied between full runs; 0 = only in full runs
+# DAEMON_IDLE_MIN=30        # stop a DEV_DAEMONS process idle this many minutes
+# DAEMON_MAX=3              # most of each DEV_DAEMONS kind at once; the longest idle go first,
+# DAEMON_CAP_MIN_IDLE=5     # never one used in the last this many minutes
 # EMERGENCY_STOP_BUSY=1     # when the Mac is about to stall (critical pressure, or swap past EMERGENCY_SWAP_GB
 # PANTSD_MAX_EMERGENCY=2    # and rising; empty = 3/4 of RAM), stop pantsd beyond this many, running ones too
 # EMERGENCY_SWAP_GB=        # (newest first, with everything they started); their checks need a rerun

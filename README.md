@@ -55,7 +55,7 @@ It measures each process's real memory footprint (compressed memory included, wh
 | What | Done automatically | Never touched |
 |---|---|---|
 | `pantsd` | idle ones stopped after `PANTSD_IDLE_MIN`; the longest idle beyond `PANTSD_MAX` (3) running at once | any daemon with a check running, a client attached or a request open (except in an emergency, below) |
-| Detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel…) | stopped once idle for `BG_IDLE_MIN` and using at least `BG_CLEAN_MIN_MB` | anything with a live parent (an editor's language server, a terminal's dev server); `PROTECT_PROCESSES`; launchd jobs and macOS |
+| Detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel…) | stopped once idle for `DAEMON_IDLE_MIN` and using at least `BG_CLEAN_MIN_MB`; at most `DAEMON_MAX` of each kind | anything with a live parent (an editor's language server, a terminal's dev server); `PROTECT_PROCESSES`; launchd jobs and macOS |
 | Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
 | Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large; an app with unsaved work asks first | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools…) |
 | Containers (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman) | flagged when idle (no CPU, network or disk activity) for `CONTAINER_IDLE_MIN`, stopped with `CONTAINER_ACTION=stop`; stale testcontainers removed; Colima kept at its cap and restarted when idle | protected names, `mac-tidy.keep=true`, dev containers, restart policy always; everything while a `/tmp/*docker*.lock` is held or a build, pull or test is running; volumes and images |
@@ -110,6 +110,7 @@ launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front and record swap; let the gate and the warning zone see the latest numbers.
 - **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory; start a low-memory run or a warning if needed.
+- **Every `DAEMON_CHECK_EVERY_MIN` (5):** check dev daemons, so the ones parallel sessions start don't pile up between full runs. For `pantsd`: stop one unused `PANTSD_IDLE_MIN` (30) minutes, and keep at most `PANTSD_MAX` (3). For the other daemons in `DEV_DAEMONS` (Gradle, Kotlin, Bazel, nx, `dmypy`…): stop one idle `DAEMON_IDLE_MIN` (30) minutes, and keep at most `DAEMON_MAX` (3) of each kind. The limits stop the longest idle first and never one used in the last `PANTSD_CAP_MIN_IDLE` / `DAEMON_CAP_MIN_IDLE` (5) minutes. This is quiet: it is recorded only when it stopped something, and sends no notification. `0` turns it off, leaving these rules to the full runs.
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, worktrees included.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 

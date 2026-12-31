@@ -30,6 +30,10 @@ BG_IDLE_MIN=60                # idle this long before a background process is st
 # Build daemons that detach and restart on demand (matched on the program or, for java/python/node, its main module).
 # Not language servers or dev servers: those belong to a live editor or terminal.
 DEV_DAEMONS='GradleDaemon|GradleWorkerMain|KotlinCompileDaemon|kotlin-daemon|dmypy|nx-daemon|bazel|buck2d|sccache'
+DAEMON_IDLE_MIN=30            # stop a DEV_DAEMONS process idle this long (pantsd has its own PANTSD_* settings)
+DAEMON_MAX=3                  # most of each DEV_DAEMONS kind at once (parallel worktrees start one each); longest idle go first
+DAEMON_CAP_MIN_IDLE=5         # DAEMON_MAX never stops one used in the last this many minutes
+DAEMON_CHECK_EVERY_MIN=5      # how often dev daemons (pantsd and DEV_DAEMONS) are checked between full runs; 0 = only in full runs
 BG_ORPHAN_ACTION=flag         # flag | stop: other detached processes (nohup jobs, servers) are only flagged by default
 APP_AUTO_QUIT=0               # 1 = quit idle apps (like ⌘Q; apps with unsaved work ask first)
 APP_QUIT_IDLE_H=4             # not used for this long
@@ -97,13 +101,14 @@ CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
   _n=${v%%:*}
   case ${!_n} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
     printf -v "$_n" %s "${v#*:}" ;;
   esac
 done
+case $DAEMON_CHECK_EVERY_MIN in '' | *[!0-9]*) DAEMON_CHECK_EVERY_MIN=5 ;; esac
 case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=2 ;; esac
 [ "$GATE_WAIT_S" -gt 1700 ] && GATE_WAIT_S=1700   # the hook is given 1800 s
 

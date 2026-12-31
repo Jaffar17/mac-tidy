@@ -59,6 +59,18 @@ ok "a daemon name in an output path doesn't make it a daemon" 'grep -q "^710|.*|
 ok "a daemon name in a file argument doesn't make it a daemon" 'grep -q "^720|.*|orphan|" "$TMP/bg"'
 ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
 
+# Dev daemons: the idle rule, then DAEMON_MAX per kind (longest idle first, never one used in the last few minutes).
+{ for p in 801 802 803 804 805; do echo "$p|512000|daemon|java|gradle $p|GradleDaemon"; done
+  echo "901|512000|daemon|dmypy|dmypy|dmypy"; echo "950|512000|orphan|node|node x|"; } >"$TMP/bg"
+idle_s() { case $1 in 801) echo 2400 ;; 802) echo 900 ;; 803) echo 600 ;; 804) echo 120 ;; 805) echo 60 ;; *) echo 600 ;; esac; }
+DONE=(); DAEMON_IDLE_MIN=30 DAEMON_MAX=2 DAEMON_CAP_MIN_IDLE=5 tidy_daemons 1 >/dev/null
+d=$(printf '%s\n' "${DONE[@]}")
+ok "a daemon idle past DAEMON_IDLE_MIN is stopped" 'grep -q "stop GradleDaemon 801 (idle 40 min," <<<"$d"'
+ok "beyond DAEMON_MAX the longest idle of that kind go first" 'grep -q "stop GradleDaemon 802 .*4 running, limit 2" <<<"$d" && grep -q "stop GradleDaemon 803 " <<<"$d"'
+ok "the limit never stops one used in the last few minutes" '! grep -q " 804 \| 805 " <<<"$d"'
+ok "the limit counts each kind on its own; orphans are not daemons" '! grep -q "dmypy\|950" <<<"$d" && [ ${#DONE[@]} = 3 ]'
+unset -f idle_s; . "$REPO/lib/activity.sh"
+
 # Low memory: free %, critical pressure, or swap under pressure.
 WATCH_FREE_PCT=20 WATCH_SWAP_GB=6 WATCH_SWAP_GROWTH_MB=512
 mem_free_pct() { echo "$F"; }; mem_pressure() { echo "$P"; }; swap_used_mb() { echo "$SW"; }
