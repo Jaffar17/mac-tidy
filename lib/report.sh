@@ -154,10 +154,13 @@ collect_recommendations() {
 print_recommendations() {
   awk -F'\t' '{printf "%2d. %s  %s  (%s)\n    %s\n    $ %s\n", NR, $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4, $5}' "$STATE/recommendations.tsv"
 }
-claude_prompt() {
-  echo "mac-tidy found these using memory on my Mac, each with the command that closes it:"
-  awk -F'\t' '{printf "%d. %s, %s (%s): %s\n   command: %s\n", NR, $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4, $5}' "$STATE/recommendations.tsv"
-  [ -s "$STATE/recommendations-manual.tsv" ] && { echo "Also heavy, with no safe command:"; awk -F'\t' '{printf "- %s, %s (%s): %s\n", $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4}' "$STATE/recommendations-manual.tsv"; }
+claude_prompt() { # claude_prompt [with-commands.tsv] [without.tsv]
+  local f=${1:-$STATE/recommendations.tsv} m=${2:-$STATE/recommendations-manual.tsv}
+  if [ -s "$f" ]; then
+    echo "mac-tidy found these using memory on my Mac, each with the command that closes it:"
+    awk -F'\t' '{printf "%d. %s, %s (%s): %s\n   command: %s\n", NR, $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4, $5}' "$f"
+  fi
+  [ -s "$m" ] && { echo "Using memory, with no safe command to close it:"; awk -F'\t' '{printf "- %s, %s (%s): %s\n", $1, ($2>=1024 ? sprintf("%.1f GB", $2/1024) : $2" MB"), $3, $4}' "$m"; }
   echo
   echo "Free memory by closing the ones that are safe to close. Before each, check it is not doing work I need right now (a running build or test, unsaved work, a session I'm using); ask me about anything you're unsure of, and about any app I'm using. Then run the commands, and tell me what you closed and how much memory it freed."
 }
@@ -183,7 +186,7 @@ close_cmd() { # close | close <n>... | close all | close --claude | close --copy
       echo "Copy:        mac-tidy.sh close --copy     (puts the list and commands on the clipboard, ready to paste into any Claude session)" ;;
     copy) claude_prompt | pbcopy; echo "Copied $(wc -l <"$f" | tr -d ' ') recommendations; paste them into a Claude session." ;;
     claude)
-      if command -v claude >/dev/null; then exec claude "$(claude_prompt)"; fi
+      if command -v claude >/dev/null; then cd "$CLAUDE_CWD" 2>/dev/null; exec claude "$(claude_prompt)"; fi
       claude_prompt | pbcopy; echo "Claude Code isn't on PATH; the recommendations are on the clipboard to paste into a session." ;;
     run)
       [ "${picks[0]}" = all ] && picks=($(seq 1 "$(wc -l <"$f")"))
@@ -201,5 +204,59 @@ close_cmd() { # close | close <n>... | close all | close --claude | close --copy
         bash -c "$(cut -f5 <<<"$line")" && echo "closed $(cut -f1 <<<"$line")" || echo "could not close $(cut -f1 <<<"$line")"
       done
       rm -f "$f" ;;
+  esac
+}
+
+# ---------- Close with Claude (the report's buttons) ----------
+# claude-open <item|all> [run time]: a Claude session in a new terminal tab, on one recommendation of that run
+# (the latest when not given) or all of them.
+claude_open() {
+  local item=${1:-all} run=${2:-} d=$STATE/claude-open key last
+  mkdir -p "$d"
+  # macOS can deliver one click twice: open one session per click.
+  key="$item|$run"; last=$(cat "$d/last" 2>/dev/null)
+  [ "${last#*|}" = "$key" ] && [ $((NOW - ${last%%|*})) -lt 60 ] && return 0
+  echo "$NOW|$key" >"$d/last"
+  jq -r --arg ts "$run" --arg it "$item" -s '
+    (if $ts == "" then last else (map(select(.ts == $ts)) | last) end) // empty | .flagged | to_entries[]
+    | select($it == "all" or (.key | tostring) == $it) | .value | [.name, (.mb | tostring), .state, .hint, (.cmd // "")] | @tsv' "$RUNS" >"$d/items.tsv"
+  [ -s "$d/items.tsv" ] || { notify "mac-tidy" "That recommendation is no longer in the records; run mac-tidy.sh close for a fresh list."; return 1; }
+  awk -F'\t' '$5!=""' "$d/items.tsv" >"$d/with.tsv"; awk -F'\t' '$5==""' "$d/items.tsv" >"$d/without.tsv"
+  {
+    claude_prompt "$d/with.tsv" "$d/without.tsv"
+    echo
+    echo "This list is from mac-tidy's run at ${run:-its latest run}; check that each thing is still running before you act."
+  } >"$d/prompt.txt"
+  open_claude "$d/prompt.txt"
+}
+open_claude() { # open_claude <prompt file>: a new terminal tab running claude with that prompt
+  local f=$1 term=$CLAUDE_TERMINAL cwd=$CLAUDE_CWD launch
+  command -v claude >/dev/null || { pbcopy <"$f"; notify "mac-tidy" "Claude Code isn't on PATH; the prompt is on the clipboard."; return 1; }
+  if [ "$term" = auto ]; then
+    if command -v hc >/dev/null && [ -d /Applications/Herdr.app ]; then term=herdr
+    elif [ -d /Applications/iTerm.app ]; then term=iterm; else term=terminal; fi
+  fi
+  launch="cd $(printf %q "$cwd") && exec claude \"\$(cat $(printf %q "$f"))\""
+  case $term in
+    none) pbcopy <"$f"; notify "mac-tidy" "The prompt for Claude is on the clipboard."; return 0 ;;
+    herdr)
+      # The herdr.space label puts it in a tab of the space you are in.
+      local sp addr tab
+      sp=$(herdr-app ls 2>/dev/null | jq -r '[.spaces[] | select(.active == true)][0].id // empty')
+      addr=$(hc run --bg --json --no-parent --outlive-parent --name "mac-tidy-$(date +%H%M%S)" ${sp:+--label herdr.space="$sp"} \
+        --cwd "$cwd" "$(command -v claude)" "$(cat "$f")" 2>/dev/null | jq -r '.address // empty')
+      if [ -n "$addr" ]; then
+        local i; for i in 1 2 3 4 5 6 7 8 9 10; do   # the tab appears a moment after the terminal
+          tab=$(herdr-app ls 2>/dev/null | jq -r --arg t "$addr" '.spaces[].tabs[] | select(any(.terminals[]; .terminal == $t)) | .id' | head -1)
+          [ -n "$tab" ] && { herdr-app do tab.rename --id "$tab" --name "mac-tidy: close" >/dev/null 2>&1; break; }
+          sleep 0.5
+        done
+        open -a Herdr 2>/dev/null; return 0
+      fi
+      term=terminal ;;
+  esac
+  case $term in
+    iterm) osascript -e 'on run argv' -e 'tell application "iTerm" to create window with default profile command ("/bin/zsh -lc " & quoted form of (item 1 of argv))' -e 'end run' "$launch" >/dev/null ;;
+    *) osascript -e 'on run argv' -e 'tell application "Terminal" to activate' -e 'tell application "Terminal" to do script (item 1 of argv)' -e 'end run' "$launch" >/dev/null ;;
   esac
 }

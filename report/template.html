@@ -33,7 +33,9 @@ details ul{margin:6px 0 4px 18px;padding:0;color:var(--soft)}
 .scroll{overflow-x:auto}
 code.cmd{font:12px ui-monospace,Menlo,monospace;background:#8881;padding:2px 6px;border-radius:6px;word-break:break-all}
 .copy{min-height:28px;padding:2px 10px;font-size:12px;margin-left:6px}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+a.claude{display:inline-block;margin-left:6px;padding:2px 10px;font-size:12px;border-radius:8px;background:var(--a);color:#fff;text-decoration:none;white-space:nowrap}
+a.claude.big{font-size:14px;padding:9px 14px;margin-left:0}
 </style>
 </head>
 <body>
@@ -101,11 +103,13 @@ function render() {
   const withCmd = fl.filter(x => x.cmd);
   window.claudePrompt = 'mac-tidy found these using memory on my Mac, each with the command that closes it:\n' +
     withCmd.map((x, i) => `${i + 1}. ${x.name}, ${gb(x.mb)} (${x.state}): ${x.hint}\n   command: ${x.cmd}`).join('\n') +
-    (fl.some(x => !x.cmd) ? '\nAlso heavy, with no safe command:\n' + fl.filter(x => !x.cmd).map(x => `- ${x.name}, ${gb(x.mb)} (${x.state}): ${x.hint}`).join('\n') : '') +
+    (fl.some(x => !x.cmd) ? '\nUsing memory, with no safe command to close it:\n' + fl.filter(x => !x.cmd).map(x => `- ${x.name}, ${gb(x.mb)} (${x.state}): ${x.hint}`).join('\n') : '') +
     "\n\nFree memory by closing the ones that are safe to close. Before each, check it is not doing work I need right now (a running build or test, unsaved work, a session I'm using); ask me about anything you're unsure of, and about any app I'm using. Then run the commands, and tell me what you closed and how much memory it freed.";
   window.allCmds = withCmd.map(x => x.cmd).join('\n');
-  document.getElementById('flags').innerHTML = fl.length ? `<table><thead><tr><th>What</th><th>Memory</th><th>State</th><th>Suggestion</th><th>Command</th></tr></thead><tbody>${fl.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${gb(x.mb)}</td><td>${esc(x.state)}</td><td>${esc(x.hint)}</td><td>${x.cmd ? `<code class="cmd">${esc(x.cmd)}</code><button class="copy" data-i="${i}">Copy</button>` : '<span class="empty">close it yourself</span>'}</td></tr>`).join('')}</tbody></table>
-    <div class="actions">${withCmd.length ? '<button id="copy-claude">Copy for Claude</button><button id="copy-all">Copy all commands</button>' : ''}<span class="empty">For a fresh list now: <code class="cmd">mac-tidy.sh close</code> (or <code class="cmd">close --claude</code>)</span></div>` : '<p class="empty">Nothing to close.</p>';
+  // Handled by the mac-tidy app: opens Claude in a new terminal tab on that recommendation (CLAUDE_TERMINAL).
+  const claudeLink = i => `mac-tidy://claude?run=${encodeURIComponent(last.ts)}&item=${i}`;
+  document.getElementById('flags').innerHTML = fl.length ? `<table><thead><tr><th>What</th><th>Memory</th><th>State</th><th>Suggestion</th><th>Command</th></tr></thead><tbody>${fl.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${gb(x.mb)}</td><td>${esc(x.state)}</td><td>${esc(x.hint)}</td><td>${x.cmd ? `<code class="cmd">${esc(x.cmd)}</code><button class="copy" data-i="${i}">Copy</button>` : '<span class="empty">no safe command</span>'}<a class="claude" href="${claudeLink(i)}">Close with Claude</a></td></tr>`).join('')}</tbody></table>
+    <div class="actions"><a class="claude big" href="${claudeLink('all')}">Close all with Claude</a><button id="copy-claude">Copy for Claude</button>${withCmd.length ? '<button id="copy-all">Copy all commands</button>' : ''}<span class="empty">For a fresh list now: <code class="cmd">mac-tidy.sh close</code> (or <code class="cmd">close --claude</code>)</span></div>` : '<p class="empty">Nothing to close.</p>';
   const copy = (text, btn) => {
     const done = () => { const t = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = t, 1500); };
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(done, () => {

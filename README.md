@@ -77,7 +77,13 @@ Some things mac-tidy will not close on its own: apps you are using, busy build d
 
 Items with no safe command, such as Claude sessions open in your terminals or Spotlight indexing, are listed separately with what to do.
 
-The numbered list is kept for 10 minutes, so the numbers you pick are the ones you saw. Without a terminal, running commands needs `--yes`. `stats` ends with the same recommendations from the last run. The HTML report has a Copy button beside each command, plus "Copy all commands" and "Copy for Claude", which copies a prompt that asks Claude to check each item before closing it.
+The numbered list is kept for 10 minutes, so the numbers you pick are the ones you saw. Without a terminal, running commands needs `--yes`. `stats` ends with the same recommendations from the last run.
+
+In the HTML report (a notification click opens it), every recommendation has a **Close with Claude** button, and there is a **Close all with Claude** button above them. Each opens a Claude Code session in your terminal with the recommendation as its first message. The message asks Claude to check that each item is safe to close (no running build or test you need, no unsaved work, no session you are using) and to ask you about anything it is unsure of. `CLAUDE_TERMINAL` picks the terminal:
+- `auto` (the default): a new Herdr tab named "mac-tidy: close" in your current space, else iTerm, else Terminal;
+- or `herdr`, `iterm`, `terminal`, or `none` (copy the prompt to the clipboard instead).
+
+The session starts in `CLAUDE_CWD` (your home folder). The buttons are `mac-tidy://` links handled by the mac-tidy app. A link carries only the run time and the item number, and the prompt is built from mac-tidy's own records, so no other web page can feed Claude a prompt this way. The report also has a Copy button beside each command, "Copy all commands" and "Copy for Claude".
 
 ## Warnings and emergencies
 

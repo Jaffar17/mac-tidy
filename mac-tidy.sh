@@ -129,6 +129,7 @@ case $MODE in
   report) report "${ARGS[0]:-}" ;;
   config) show_config ;;
   close) close_cmd "${ARGS[@]+"${ARGS[@]}"}" ;;
+  claude-open) claude_open "${ARGS[@]+"${ARGS[@]}"}" ;;
   test-notify) DRY=0; notify "mac-tidy test" "Notifications work. Click to open the report."; sleep 5; echo "notification: $(cat "$NOTIFY_DIR/status" 2>/dev/null || echo "no answer yet (allow mac-tidy in the prompt, then rerun)")" ;;
   *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [ "$MODE" = help ] || exit 1 ;;
 esac
