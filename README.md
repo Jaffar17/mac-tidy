@@ -87,7 +87,8 @@ Then mac-tidy runs at once, at most every 2 minutes, and stops `pantsd` beyond `
 launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front and record swap; let the gate and the warning zone see the latest numbers.
-- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory; start a low-memory run or a warning if needed. Otherwise apply the `pantsd` idle rule and `PANTSD_MAX`, so daemons from parallel sessions don't pile up between hourly runs. This is quiet: it is recorded only when it stopped something, and sends no notification.
+- **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory; start a low-memory run or a warning if needed.
+- **Every `PANTSD_CHECK_EVERY_MIN` (5):** apply the `pantsd` idle rule (`PANTSD_IDLE_MIN`, 30 min unused) and the limit (`PANTSD_MAX`, 3 at once, never one used in the last `PANTSD_CAP_MIN_IDLE` minutes), so daemons from parallel sessions don't pile up between full runs. This is quiet: it is recorded only when it stopped something, and sends no notification.
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, worktrees included.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 

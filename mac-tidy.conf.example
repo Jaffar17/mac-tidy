@@ -39,6 +39,9 @@ FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this %,
                             # or swap climbs fast under memory pressure
 PANTSD_MAX=3                # most Pants daemons running at once (each holds 2-5 GB); the longest idle go first,
                             # never one used in the last PANTSD_CAP_MIN_IDLE (5) minutes
+# PANTSD_IDLE_MIN=30        # stop a Pants daemon unused this many minutes
+# PANTSD_CAP_MIN_IDLE=5     # PANTSD_MAX never stops one used in the last this many minutes
+# PANTSD_CHECK_EVERY_MIN=5  # how often both are applied between full runs
 # EMERGENCY_STOP_BUSY=1     # when the Mac is about to stall (critical pressure, or swap past EMERGENCY_SWAP_GB
 # PANTSD_MAX_EMERGENCY=2    # and rising; empty = 3/4 of RAM), stop pantsd beyond this many, running ones too
 # EMERGENCY_SWAP_GB=        # (newest first, with everything they started); their checks need a rerun

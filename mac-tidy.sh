@@ -60,9 +60,12 @@ memory_run() {
 }
 
 # Warning zone: nothing to clean, but tell the user what is heavy while there is still room to act.
-# Every WATCH_EVERY_MIN: the pantsd idle rule and PANTSD_MAX, so daemons don't pile up between hourly runs.
+# Every PANTSD_CHECK_EVERY_MIN: the pantsd idle rule and PANTSD_MAX, so daemons don't pile up between hourly runs.
 # Quiet: recorded only when it stopped something, and no notification.
 pants_run() {
+  take_lock || return 0
+  [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-pants"
+  [ -s "$TMP/procs" ] || snapshot_procs 0
   FREE_BEFORE=$(mem_free_pct)
   tidy_pants "$PANTSD_IDLE_MIN" "$PANTSD_MAX"
   [ ${#DONE[@]} -gt 0 ] || return 0
@@ -100,7 +103,7 @@ tick() {
     TRIGGER=low-memory; memory_run
   elif flag_zone && warn_due; then
     TRIGGER=warning; warning_run
-  elif [ -s "$TMP/procs" ] && grep -q $'\tpantsd \\[' "$TMP/procs"; then
+  elif [ $((NOW - $(cat "$STATE/last-pants" 2>/dev/null || echo 0))) -ge $((PANTSD_CHECK_EVERY_MIN * 60 - 10)) ] && pgrep -qf '^pantsd \['; then
     TRIGGER=pants; pants_run
   fi
   digest_due && digest
@@ -112,7 +115,7 @@ show_config() {
   for v in RUN_EVERY_MIN RUN_WINDOW RUN_DAYS WATCH_EVERY_MIN WATCH_FREE_PCT WATCH_SWAP_GB WATCH_SWAP_GROWTH_MB WATCH_COOLDOWN_MIN DIGEST_AT \
     STEP_PROCESSES STEP_CONTAINERS STEP_WORKTREES ACTIVE_WINDOW_MIN IDLE_CPU_PCT \
     BG_CLEAN_MIN_MB BG_IDLE_MIN BG_ORPHAN_ACTION DEV_DAEMONS APP_AUTO_QUIT APP_QUIT_IDLE_H APP_QUIT_MIN_MB APP_NEVER_QUIT \
-    FLAG_APP_MB FLAG_PROC_MB FLAG_ACTIVE_FREE_PCT FLAG_SWAP_GB FLAG_REPEAT_H PROTECT_PROCESSES PANTSD_IDLE_MIN PANTSD_IDLE_MIN_WATCH EMERGENCY_STOP_BUSY PANTSD_MAX_EMERGENCY EMERGENCY_SWAP_GB EMERGENCY_COOLDOWN_MIN PANTSD_MAX PANTSD_MAX_WATCH PANTSD_CAP_MIN_IDLE PANTS_ORPHAN_MAX_H \
+    FLAG_APP_MB FLAG_PROC_MB FLAG_ACTIVE_FREE_PCT FLAG_SWAP_GB FLAG_REPEAT_H PROTECT_PROCESSES PANTSD_IDLE_MIN PANTSD_IDLE_MIN_WATCH PANTSD_CHECK_EVERY_MIN EMERGENCY_STOP_BUSY PANTSD_MAX_EMERGENCY EMERGENCY_SWAP_GB EMERGENCY_COOLDOWN_MIN PANTSD_MAX PANTSD_MAX_WATCH PANTSD_CAP_MIN_IDLE PANTS_ORPHAN_MAX_H \
     CONTAINER_ACTION CONTAINER_IDLE_MIN CONTAINER_IDLE_CPU_PCT PROTECT_CONTAINERS PROTECT_RESTART_ALWAYS \
     TESTCONTAINER_EXITED_H TESTCONTAINER_RUNNING_H DOCKER_LOCK_GLOB RUNTIME_IDLE_FLAG_H \
     COLIMA_CPU COLIMA_MEMORY COLIMA_MAX_UPTIME_H COLIMA_MIN_AVAIL_PCT COLIMA_IGNORE_CONTAINERS \
