@@ -37,3 +37,7 @@ bash "$(dirname "$(readlink ~/.claude/skills/mac-tidy)")/claude-gate.sh" --wait 
 ```
 
 Then rerun the same command; repeat if it says there is still no room. `claude-gate.sh --jobs` lists the jobs it is waiting on.
+
+## Recommendations to close
+
+`$MT close` lists what is worth closing now, each with the command that closes it. When the user asks you to free memory or close things, show them this list. Run items with `$MT close <n>... --yes` only for ones the user agreed to, or ones you checked are safe: not a running build or test they need, not unsaved work, not a session they are using.

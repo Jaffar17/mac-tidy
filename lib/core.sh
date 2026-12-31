@@ -66,6 +66,8 @@ TESTCONTAINER_RUNNING_H=6
 DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
 # Claude Code gate (claude-gate.sh, a PreToolUse hook): sessions wait for room before Docker, Pants or test work.
 GATE=1
+CLAUDE_TERMINAL=auto          # where "Close with Claude" opens Claude: auto (herdr, else iTerm, else Terminal), herdr, iterm, terminal, none (copy the prompt)
+CLAUDE_CWD="$HOME"            # the folder that Claude session starts in
 GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless memory pressure is critical
 GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
 GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
@@ -132,7 +134,7 @@ NOTIFY_APP="$NOTIFY_DIR/mac-tidy.app"
 NOTIFY_BIN="$NOTIFY_APP/Contents/MacOS/mac-tidy"
 build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
-  stamp="$REPO alerts $(shasum "$src" 2>/dev/null | cut -c1-12)"
+  stamp="$REPO alerts-links $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
   command -v swiftc >/dev/null || return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
@@ -147,11 +149,17 @@ build_notifier() {
   <key>CFBundleExecutable</key><string>mac-tidy</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>mac-tidy actions</string>
+    <key>CFBundleURLSchemes</key><array><string>mac-tidy</string></array>
+  </dict></array>
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
   with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; return 1; }
   codesign --force -s - "$NOTIFY_APP" >/dev/null 2>&1
+  # So the report's mac-tidy:// links reach it.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$NOTIFY_APP" >/dev/null 2>&1
   echo "$REPO" >"$NOTIFY_DIR/repo"; echo "$stamp" >"$NOTIFY_DIR/built"
 }
 notify() { # notify <title> <message>
@@ -182,7 +190,8 @@ act() { # act <category> <MB freed> <description> <command...>: runs it unless d
   log "failed: $what"; KEPT+=("failed: $what"); return 1
 }
 keep() { KEPT+=("$*"); }
-flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"); }
+flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"$'\t'"${5:-}"); } # flag <what> <MB> <state> <hint> [command that closes it]
+quit_cmd() { printf "osascript -e 'quit app \"%s\"'" "$1"; }
 kill_gently() { # kill_gently <pid> [command it must still be running]
   local pid=$1 want=${2:-} i now
   if [ -n "$want" ]; then

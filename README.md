@@ -9,6 +9,7 @@ mac-tidy sits underneath your sessions and keeps the Mac working:
 - **Sessions take turns.** Before a Claude session starts Docker, Pants checks or tests, mac-tidy checks for room. If there isn't any, the command waits in a queue shared by all sessions and starts on its own when room opens. Nobody has to retry by hand.
 - **Leftovers are cleaned up.** Idle Pants daemons, build daemons, idle containers and the worktrees of merged PRs are removed, so finished work stops holding memory.
 - **You hear about trouble early.** When memory starts getting tight, you get a notification naming the heaviest things running, well before the Mac stalls.
+- **Acting on it is one step.** Everything it recommends comes with the command that closes it: run the ones you pick, copy them, or hand the list to a Claude session to check and close.
 - **The Mac doesn't freeze.** If memory is about to run out anyway, mac-tidy stops just enough build work to keep the Mac responsive, and tells you which checks to rerun.
 
 It never touches work in progress unless the Mac is about to stall, and it never quits an app you are using.
@@ -63,6 +64,27 @@ It measures each process's real memory footprint (compressed memory included, wh
 
 Out of the box it only stops what restarts by itself (build daemons, testcontainers) and removes finished worktrees. Quitting apps and stopping containers are flagged until you turn them on.
 
+## Closing what it recommends
+
+Some things mac-tidy will not close on its own: apps you are using, busy build daemons, VMs. It recommends them instead, each with the exact command that closes it.
+
+```sh
+./mac-tidy.sh close            # fresh list: what to close, how much memory each holds, and its command
+./mac-tidy.sh close 1 3        # run those (asks first); close all runs every one
+./mac-tidy.sh close --claude   # open a Claude Code session that checks each one and closes what is safe
+./mac-tidy.sh close --copy     # copy the list and commands, ready to paste into any Claude session
+```
+
+Items with no safe command, such as Claude sessions open in your terminals or Spotlight indexing, are listed separately with what to do.
+
+The numbered list is kept for 10 minutes, so the numbers you pick are the ones you saw. Without a terminal, running commands needs `--yes`. `stats` ends with the same recommendations from the last run.
+
+In the HTML report (a notification click opens it), every recommendation has a **Close with Claude** button, and there is a **Close all with Claude** button above them. Each opens a Claude Code session in your terminal with the recommendation as its first message. The message asks Claude to check that each item is safe to close (no running build or test you need, no unsaved work, no session you are using) and to ask you about anything it is unsure of. `CLAUDE_TERMINAL` picks the terminal:
+- `auto` (the default): a new Herdr tab named "mac-tidy: close" in your current space, else iTerm, else Terminal;
+- or `herdr`, `iterm`, `terminal`, or `none` (copy the prompt to the clipboard instead).
+
+The session starts in `CLAUDE_CWD` (your home folder). The buttons are `mac-tidy://` links handled by the mac-tidy app. A link carries only the run time and the item number, and the prompt is built from mac-tidy's own records, so no other web page can feed Claude a prompt this way. The report also has a Copy button beside each command and "Copy all commands".
+
 ## Warnings and emergencies
 
 **Warning zone.** It starts when any of these is true:
@@ -113,6 +135,7 @@ If notifications are turned off, mac-tidy logs that and still shows each one thr
 ./mac-tidy.sh report           # HTML dashboard of the last 30 days, opens in your browser
 ./mac-tidy.sh config           # every setting in effect
 ./claude-gate.sh --jobs        # heavy jobs the gate is counting right now
+./mac-tidy.sh close            # what to close now, with commands
 ```
 
 Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk.
