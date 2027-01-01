@@ -14,6 +14,93 @@ mac-tidy sits underneath your sessions and keeps the Mac working:
 
 It never touches work in progress unless the Mac is about to stall, and it never quits an app you are using.
 
+**Contents:** [Set up](#set-up) · [Get the most out of it](#get-the-most-out-of-it) · [Everyday use](#everyday-use) · [Update or uninstall](#update-or-uninstall) · How it works: [Claude Code sessions](#working-with-claude-code-sessions), [what it frees](#what-it-frees), [closing what it recommends](#closing-what-it-recommends), [warnings and emergencies](#warnings-and-emergencies), [when it runs](#when-it-runs), [notifications](#notifications)
+
+## Set up
+
+### What you need
+
+- A Mac with macOS's own `/bin/bash`. Any amount of RAM works: mac-tidy reads it from macOS and scales its limits to it.
+- `jq`: `brew install jq`.
+- The Xcode command line tools, for notifications: `xcode-select --install`.
+- Optional:
+  - `gh`, logged in (`gh auth login`), for cleaning up worktrees;
+  - `docker`, for containers, on any runtime: Docker Desktop, Colima, OrbStack, Rancher Desktop or Podman;
+  - Claude Code, for the gate and the `/mac-tidy` skill.
+
+### Install in five minutes
+
+1. **Get it and install it:**
+   ```sh
+   git clone https://github.com/Jaffar17/mac-tidy.git ~/mac-tidy
+   cd ~/mac-tidy
+   ./install.sh
+   ```
+   This loads one launchd agent (`local.mac-tidy`, woken every minute) and links the `/mac-tidy` skill into `~/.claude/skills`. If Claude Code is installed, it also asks whether to add the [gate](#the-gate-sessions-wait-for-room). The first run writes your settings to `mac-tidy.conf`.
+2. **Allow notifications.** macOS asks the first time mac-tidy notifies; say yes. In System Settings > Notifications > mac-tidy, choose **Alerts** so warnings stay on screen. Check it with `./mac-tidy.sh test-notify`.
+3. **See what it would do, changing nothing:**
+   ```sh
+   ./mac-tidy.sh dry-run
+   ```
+   It lists what it would stop, what it keeps and why, and what it only flags.
+4. **Pick your settings** in `mac-tidy.conf`; the next section has the ones worth changing. Run `./install.sh` again after changing `GATE`; every other setting applies from the next minute.
+5. **Check it's running:** `./install.sh status`, then `./mac-tidy.sh stats` later in the day.
+
+Out of the box it is careful. It only stops what restarts by itself: idle build daemons and exited testcontainers. It flags the rest, warns you before memory runs out, and never quits an app or removes a worktree until you turn that on.
+
+## Get the most out of it
+
+Set these in `mac-tidy.conf` to match how you work. `./mac-tidy.sh config` shows every setting and the value in effect.
+
+| If you… | Set | What you get |
+|---|---|---|
+| run several Claude Code sessions in parallel | `GATE=1`, then `./install.sh` | heavy commands wait their turn instead of all starting at once |
+| keep a worktree per branch or per session | `WORKTREE_ROOTS=("$HOME/code")`: the folders that hold your repos | worktrees are removed `PR_GRACE_H` (24) hours after their PR is merged or closed; anything with work in it is kept |
+| use Docker for tests or local services | `CONTAINER_ACTION=stop` | containers idle for `CONTAINER_IDLE_MIN` (120) minutes are stopped, not just flagged |
+| use Colima | `COLIMA_CPU=4` and `COLIMA_MEMORY=6` (GB) | the VM is kept at that size, and restarted when it is idle |
+| leave apps open for days | `APP_AUTO_QUIT=1` | apps you haven't used for `APP_QUIT_IDLE_H` (4) hours are quit like ⌘Q; unsaved work makes the app ask first |
+| work outside 12:00–18:00 | `RUN_WINDOW="09:00-23:00"`, `RUN_DAYS="Mon-Fri"` | full runs happen in your hours; memory is still watched around the clock |
+
+Keep things it must never touch:
+- a process: add its name to `PROTECT_PROCESSES`;
+- a container: add its name to `PROTECT_CONTAINERS`, or label it `mac-tidy.keep=true`;
+- an app: add it to `APP_NEVER_QUIT`. Browsers, editors, terminals, chat and VPN apps are already there.
+
+Habits that help:
+- When the Mac feels slow, run `./mac-tidy.sh close`, or open the report and press **Close all with Claude**. You get what is using memory and the command that closes each item.
+- In any Claude session, ask "why is my Mac slow?" or "free some memory". The `/mac-tidy` skill runs it for you.
+- Once a week, glance at `./mac-tidy.sh report`: what it freed, and what keeps coming back.
+
+## Everyday use
+
+```sh
+./mac-tidy.sh stats            # today: freed memory, what was stopped, what needs you, the Mac now
+./mac-tidy.sh stats 7          # last 7 days (or 30)
+./mac-tidy.sh close            # what to close now, each with its command; close 1 3 or close all runs them after asking
+./mac-tidy.sh report           # HTML dashboard of the last 30 days, opens in your browser
+./mac-tidy.sh log 5            # the last 5 runs in detail: done, flagged, kept and why
+./mac-tidy.sh run              # a full tidy now
+./mac-tidy.sh dry-run          # what a run would do now, changing nothing
+./mac-tidy.sh config           # your Mac's RAM and CPUs, and every setting in effect
+./mac-tidy.sh version
+./claude-gate.sh --jobs        # heavy jobs the gate is counting right now
+```
+
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, it stays at a few MB of disk: about 1 MB of history a month on a busy Mac, plus the 2 MB log cap.
+
+## Update or uninstall
+
+```sh
+cd ~/mac-tidy && git pull && ./install.sh    # update; your mac-tidy.conf is kept
+./install.sh status                          # what is installed
+./install.sh uninstall                       # remove the agent, the skill link, the gate and the notifier app
+./install.sh uninstall --purge               # ...and the history, logs and settings backup
+```
+
+If you say yes to the gate, `install.sh` adds its hook to `~/.claude/settings.json`, leaves your other hooks alone, and keeps the original as `settings.json.mac-tidy.bak`. To change your answer, set `GATE=1` or `GATE=0` in `mac-tidy.conf` and run `./install.sh` again.
+
+Nothing assumes a RAM size. Swap levels, size limits and daemon and job counts are shares of the Mac's RAM, so the same defaults suit 8 GB and 128 GB. The numbers in this README are for 16 GB; `./mac-tidy.sh config` shows yours. Free memory % counts only alongside macOS's own memory pressure, which macOS judges for the machine. Anything you set in `mac-tidy.conf` wins. Tested on an Apple Silicon Mac with 16 GB, on current macOS; tell us in an issue if it misbehaves on yours.
+
 ## Working with Claude Code sessions
 
 ### The gate: sessions wait for room
@@ -133,45 +220,6 @@ Notifications come from a small native `mac-tidy` app (`notifier/main.swift`), b
 ```
 
 If notifications are turned off, mac-tidy logs that and still shows each one through Script Editor until they are turned back on.
-
-## Seeing what it did
-
-```sh
-./mac-tidy.sh stats            # today: freed memory, what was stopped, what needs you, the Mac now
-./mac-tidy.sh stats 7          # last 7 days (or 30)
-./mac-tidy.sh log 5            # the last 5 runs in detail: done, flagged, kept and why
-./mac-tidy.sh report           # HTML dashboard of the last 30 days, opens in your browser
-./mac-tidy.sh config           # every setting in effect
-./claude-gate.sh --jobs        # heavy jobs the gate is counting right now
-./mac-tidy.sh close            # what to close now, with commands
-```
-
-Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, it stays at a few MB of disk: about 1 MB of history a month on a busy Mac, plus the 2 MB log cap.
-
-## Install
-
-```sh
-git clone https://github.com/Jaffar17/mac-tidy.git ~/mac-tidy
-cd ~/mac-tidy
-./install.sh             # first run writes mac-tidy.conf from the example; review it (WORKTREE_ROOTS turns on worktree cleanup)
-./mac-tidy.sh dry-run    # what a run would do now, changing nothing
-```
-
-`install.sh` does three things:
-- loads one launchd agent, `local.mac-tidy`;
-- links `skill/` to `~/.claude/skills/mac-tidy`;
-- asks whether to add the Claude Code gate. If you say yes, it adds the hook to `~/.claude/settings.json`, leaving your other hooks untouched and keeping a backup of the original as `settings.json.mac-tidy.bak`.
-
-To change your answer later, set `GATE=1` or `GATE=0` in `mac-tidy.conf` and run `install.sh` again. `./install.sh uninstall` removes the agent, the skill link, the gate and the notifier app; add `--purge` to delete the history, logs and settings backup too. `./install.sh status` shows what is installed.
-
-Nothing assumes a RAM size. Swap levels, size limits and daemon and job counts are shares of the Mac's RAM, so the same defaults suit 8 GB and 128 GB; the numbers in this README are for 16 GB, and `./mac-tidy.sh config` shows yours. Free memory % only counts alongside macOS's own memory pressure, which it judges for the machine. Anything you set in `mac-tidy.conf` wins. Tested on an Apple Silicon Mac with 16 GB, on current macOS. It should work on any Mac with bash 3.2 or later; tell us in an issue if it doesn't. Close with Claude opens Claude Code in a herdr tab, iTerm or Terminal (`CLAUDE_TERMINAL`).
-
-Needs:
-- macOS with its `/bin/bash` 3.2;
-- `jq`;
-- the Xcode command line tools (`swiftc`), for notifications;
-- `gh`, logged in, for worktrees;
-- `docker` for containers, and `colima` only if you use it.
 
 ## Contributing
 
