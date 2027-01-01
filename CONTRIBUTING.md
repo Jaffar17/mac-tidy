@@ -17,6 +17,7 @@ AI tools are welcome here. mac-tidy itself was designed and built with the help 
 Contributions work the same way:
 
 - **Declare it.** Say in your PR (the template has a section) which tools you used and for what: design doc, code, tests, docs. "None" is fine too.
+- **Own it.** You're responsible for what your change does once it's merged, however it was written. State the outcome it delivers and its impact: what changes for users, what it could stop, quit, remove or block, and what happens if it goes wrong. Make sure the design doc and tests back that up.
 - **Start with a design doc.** Every code change needs one (below), whether or not you used AI. It's where the design and the safety questions get settled.
 - **Test it for real.** Run the tests, and a `dry-run` where it matters, and paste the output. Together with the design doc, that's what review relies on.
 
@@ -85,7 +86,7 @@ Logic that picks what to stop gets a fixture case in `tests/activity_test.sh`; a
 1. Fork the repo, or create a branch if you have access. Never push to `main` directly.
 2. Add a [design doc](#design-docs) as the first commit; where that section says so, get it agreed before adding code.
 3. Keep each PR to one change, in small commits with plain messages ("Skip worktrees with locked index").
-4. Fill in the PR template: what changed and why, the design doc, [AI use](#using-ai-tools), the effect on the ground rules above, and how you tested it.
+4. Fill in the PR template: what changed and why, its outcome and impact, the design doc, [AI use](#using-ai-tools), the effect on the ground rules above, and how you tested it.
 5. Update the README if behaviour, settings or commands change. Update `skill/SKILL.md` if Claude Code should use it differently. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
 6. The maintainer reviews and merges. There is no CI, so the test output you paste is what gets checked: run them for real.
 

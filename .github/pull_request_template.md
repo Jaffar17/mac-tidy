@@ -2,6 +2,12 @@
 
 <!-- What changed, and the problem it solves. Link the issue: "Closes #N". -->
 
+## Outcome and impact
+
+<!-- What this delivers, what changes for users, and what happens if it goes wrong. You own this, however the change was written. -->
+
+- [ ] I am responsible for the outcome and impact described above
+
 ## Design doc
 
 <!-- Link to docs/design/<issue>-<name>.md, or say why none is needed (typo, docs only, tests only). -->

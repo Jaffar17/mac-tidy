@@ -238,7 +238,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The short version:
 
 - Never trade safety for more freed memory.
 - Every code change comes with a short [design doc](docs/design/).
-- AI tools are welcome (mac-tidy was built with them); declare what you used in the PR.
+- AI tools are welcome (mac-tidy was built with them); declare what you used in the PR, and own the outcome and impact of your change.
 - Keep it bash 3.2, run `bash tests/schedule_test.sh`, `bash tests/activity_test.sh` and `bash tests/safety_test.sh`, and show a `dry-run` before and after if it changes what gets stopped or removed.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately ([SECURITY.md](SECURITY.md)). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
