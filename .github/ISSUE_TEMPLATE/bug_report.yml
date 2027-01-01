@@ -1,0 +1,54 @@
+name: Bug report
+description: Something mac-tidy did, or didn't do, that it should have.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If mac-tidy removed, stopped or killed something it should have kept, start the title with **[kept wrong]**: those come first.
+        Security problems go through [private reporting](https://github.com/Jaffar17/mac-tidy/security/advisories/new), not here.
+        Remove folder names, branch names and anything private from pasted output.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: stats
+    attributes:
+      label: Output of `./mac-tidy.sh stats` and `./mac-tidy.sh log 3`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant lines from the logs
+      description: "`~/Library/Logs/mac-tidy/mac-tidy.log` and `~/Library/Logs/mac-tidy/launchd.log`"
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: mac-tidy version
+      description: "`./mac-tidy.sh version`"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version, and RAM
+      placeholder: "macOS 26.2, 16 GB"
+      description: "sw_vers -productVersion, and the memory shown in About This Mac"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Docker runtime
+      options: ["none", "Colima", "Docker Desktop", "OrbStack", "Rancher Desktop", "Podman", "other"]
+  - type: dropdown
+    id: gate
+    attributes:
+      label: Is the Claude Code gate on (GATE=1)?
+      options: ["no", "yes"]
