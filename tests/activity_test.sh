@@ -24,6 +24,7 @@ procs() { # procs <elapsed for all> <cpu of 100> <cpu of 200>
     printf '710\t1\t%s\t512000\t\t/usr/bin/python3 sync.py --out /tmp/sccache\t501\t??\t0\tpython3\t0\n' "$1"
     printf '720\t1\t%s\t512000\t\t/usr/bin/python3 tool.py dmypy.json\t501\t??\t0\tpython3\t0\n' "$1"
     printf '730\t1\t%s\t512000\t\t/usr/bin/python3 -m mypy.dmypy daemon\t501\t??\t0\tpython3\t0\n' "$1"
+    printf '740\t1\t%s\t512000\t\t/usr/local/bin/node /w/node_modules/nx/src/daemon/server/start.js\t501\t??\t0\tnode\t0\n' "$1"
   } >"$TMP/procs"
 }
 : >"$TMP/launchd-pids"; : >"$TMP/app-pids"
@@ -58,6 +59,7 @@ ok "a daemon name in a node job's arguments doesn't make it a daemon" 'grep -q "
 ok "a daemon name in an output path doesn't make it a daemon" 'grep -q "^710|.*|orphan|" "$TMP/bg"'
 ok "a daemon name in a file argument doesn't make it a daemon" 'grep -q "^720|.*|orphan|" "$TMP/bg"'
 ok "python -m mypy.dmypy is a daemon" 'grep -q "^730|.*|daemon|" "$TMP/bg"'
+ok "the nx daemon (node .../nx/src/daemon/server/start.js) is a daemon" 'grep -q "^740|.*|daemon|.*|nx-daemon$" "$TMP/bg"'
 
 # Dev daemons: the idle rule, then DAEMON_MAX per kind (longest idle first, never one used in the last few minutes).
 { for p in 801 802 803 804 805; do echo "$p|512000|daemon|java|gradle $p|GradleDaemon"; done
