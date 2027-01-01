@@ -221,16 +221,17 @@ close_cmd() { # close | close <n>... | close all | close --claude | close --copy
 # ---------- Close with Claude (the report's buttons) ----------
 # claude-open <item|all> [run time]: a Claude session in a new terminal tab, on one recommendation of that run
 # (the latest when not given) or all of them.
-claude_open() { # claude_open <item|all> [run time] [token]: the token is required when a link calls it
-  local item=${1:-all} run=${2:-} token=${3-none} d=$STATE/claude-open key last p
+claude_open() { # claude_open <item|all> <run time> <token>: always needs the report's token (CLAUDE_OPEN_LOCAL=1 for tests)
+  local item=${1:-all} run=${2:-} token=${3:-} d=$STATE/claude-open key last p
   mkdir -p "$d"
-  if [ "$token" != none ] && [ "$token" != "$(report_token)" ]; then log "ignored a mac-tidy:// link without the report's token"; return 1; fi
+  if [ "${CLAUDE_OPEN_LOCAL:-0}" != 1 ] && [ "$token" != "$(report_token)" ]; then log "ignored a mac-tidy:// link without the report's token"; return 1; fi
   # macOS can deliver one click twice: open one session per click, and at most 3 a minute whatever the links say.
   key="$item|$run"; last=$(cat "$d/last" 2>/dev/null)
   local lt=${last%%|*}; case $lt in '' | *[!0-9]*) lt=0 ;; esac
   [ "${last#*|}" = "$key" ] && [ $((NOW - lt)) -lt 60 ] && return 0
   [ "$(awk -v n="$NOW" '$1 > n - 60' "$d/opened" 2>/dev/null | wc -l)" -ge 3 ] && { log "Close with Claude: more than 3 sessions in a minute, ignored"; return 1; }
-  echo "$NOW|$key" >"$d/last"; echo "$NOW" >>"$d/opened"
+  echo "$NOW|$key" >"$d/last"
+  { awk -v n="$NOW" '$1 > n - 60' "$d/opened" 2>/dev/null; echo "$NOW"; } >"$d/opened.new" && mv "$d/opened.new" "$d/opened"
   find "$d" -name 'prompt-*.txt' -mtime +1 -delete 2>/dev/null
   p=$d/prompt-$NOW-$$.txt
   jq -r --arg ts "$run" --arg it "$item" -s '

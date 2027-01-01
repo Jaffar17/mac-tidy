@@ -25,7 +25,7 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep e
       act pantsd "$(mb "$rss")" "stop pantsd $pid (worktree gone: $(basename "$root"), $(mb "$rss") MB)" kill_gently "$pid" "pantsd ["
       continue
     fi
-    [ -d "$root" ] || { keep "pantsd $(basename "$root"): can't read its folder, left alone"; continue; }
+    [ -d "$root" ] || { keep "pantsd $(basename "$root"): its folder is missing or unreadable, and it may be busy; left alone"; continue; }
     # Busy: a child process (tests, tools), a Pants client in this buildroot, or a request still open in the log.
     busy=$(awk -F'\t' -v r="$root" -v me="$pid" "\$2==me || (\$1!=me && ($PANTS_CLIENT) && (\$5==r || index(\$5, r\"/\")==1))" "$TMP/procs" | head -1)
     if [ -n "$busy" ]; then

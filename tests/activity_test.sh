@@ -236,7 +236,7 @@ ok "close --yes runs the chosen command" '[[ $(close_cmd 1 --yes </dev/null) == 
 # Close with Claude: a run's items become a prompt; one click opens one session.
 RUNS=$TMP/runs.jsonl
 printf '%s\n' '{"ts":"2026-12-31T19:00:00+0500","flagged":[{"name":"Chrome","mb":5000,"state":"idle","hint":"quit it","cmd":"echo q"},{"name":"claude","mb":7000,"state":"idle","hint":"close in terminals","cmd":""}]}' >"$RUNS"
-OPENED=0; open_claude() { OPENED=$((OPENED + 1)); cp "$1" "$TMP/prompt.out"; }
+OPENED=0; open_claude() { OPENED=$((OPENED + 1)); cp "$1" "$TMP/prompt.out"; }; export CLAUDE_OPEN_LOCAL=1
 NOW=$(date +%s); rm -rf "$STATE/claude-open"
 claude_open all "2026-12-31T19:00:00+0500"
 ok "Close with Claude puts every item in the prompt, with commands" 'grep -q "command: echo q" "$TMP/prompt.out" && grep -q "claude, 6.8 GB" "$TMP/prompt.out"'
@@ -248,7 +248,7 @@ ok "one item opens a session with just that item" '[ "$OPENED" = 2 ] && grep -q 
 printf '%s\n' '{"ts":"2026-12-31T19:05:00+0500","trigger":"daemons","flagged":[]}' >>"$RUNS"
 claude_open 0
 ok "without a run time, the latest full run is used, not a quiet daemon check" 'grep -q Chrome "$TMP/prompt.out"'
-unset -f open_claude
+unset -f open_claude; unset CLAUDE_OPEN_LOCAL
 
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
 unset -f mem_free_pct mem_pressure swap_used_mb

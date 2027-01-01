@@ -95,7 +95,7 @@ tidy_containers() { # tidy_containers <factor>
           | select(($l["mac-tidy.keep"] // "") != "true" and ($l | keys | any(test("reuse|hash")) | not))
           | select(($prot == "^()$") or ($n | test($prot) | not))
           | select($pra != "1" or ((.HostConfig.RestartPolicy.Name // "") | IN("always", "unless-stopped") | not))
-          | select(((.State.Running|not) and (.State.FinishedAt | t) < now-$ex) or ($act == "stop" and .State.Running and (.Created | t) < now-$ru))
+          | select(((.State.Running|not) and ((if (.State.FinishedAt // "0001") | startswith("0001") then .Created else .State.FinishedAt end) | t) < now-$ex) or ($act == "stop" and .State.Running and (.Created | t) < now-$ru))
           | .Id[0:12]' >"$TMP/tc"
         [ -s "$TMP/tc" ] && act testcontainers 0 "remove $(wc -l <"$TMP/tc" | tr -d ' ') stale testcontainers on $name" xargs env DOCKER_HOST="unix://$SOCK" docker rm -f <"$TMP/tc"
       fi

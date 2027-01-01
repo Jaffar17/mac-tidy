@@ -52,9 +52,9 @@ touch "$G/state/gate/queue/1000.$other" "$G/state/gate/queue/1001.$other"
 rc=$(echo '{"tool_input":{"command":"pytest -q"}}' | MAC_TIDY_CONF=$G/conf MAC_TIDY_STATE=$G/state MAC_TIDY_LOGDIR=$G/logs MAC_TIDY_GATE_PS=$G/ps MAC_TIDY_GATE_WAIT_S=1 bash "$REPO/claude-gate.sh" >/dev/null 2>&1; echo $?)
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 ok "tickets whose pid is now another program don't queue anyone" '[ "$rc" = 0 ]'
-printf '500 1 02:00 /usr/bin/python3 /v/bin/pytest -q\n510 1 2-03:00:00 docker compose up\n520 1 00:30 node /w/node_modules/.bin/vitest --watch\n' >"$G/ps"
+printf '500 1 02:00 /usr/bin/python3 /v/bin/pytest -q\n510 1 2-03:00:00 docker compose up\n520 1 00:30 node /w/node_modules/.bin/vitest --watch\n530 1 00:40 node /w/node_modules/.bin/jest -w 4\n' >"$G/ps"
 jobs=$(MAC_TIDY_CONF=$G/conf MAC_TIDY_STATE=$G/state MAC_TIDY_GATE_PS=$G/ps bash "$REPO/claude-gate.sh" --jobs 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
-ok "a fresh test run counts; an attached compose up for days and a watcher don't" '[ "$jobs" = "500 " ]'
+ok "a fresh test run counts; an attached compose up for days and a watcher don't" '[ "$jobs" = "500 530 " ]'
 
 # ---- Dev daemons hosting work are busy ----
 : >"$TMP/daemons"; DONE=(); KEPT=()
@@ -86,6 +86,8 @@ ok "and runs nothing" '[ ! -e "$W/pwned" ]'
 # ---- Close with Claude: token, rate limit, close all ----
 RUNS=$TMP/runs.jsonl; printf '%s\n' '{"ts":"t1","trigger":"warning","flagged":[{"name":"A","mb":1,"state":"idle","hint":"h","cmd":"echo a"}]}' >"$RUNS"
 OPENED=0; open_claude() { OPENED=$((OPENED + 1)); }
+claude_open all t1 2>/dev/null
+ok "a link with no token at all opens nothing (an old notifier build)" '[ "$OPENED" = 0 ]'
 claude_open all t1 wrongtoken 2>/dev/null
 ok "a link without the report's token opens nothing" '[ "$OPENED" = 0 ]'
 for i in 0 1 2 3 4; do claude_open all "t$i" "$(report_token)" 2>/dev/null; done

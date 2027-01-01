@@ -154,9 +154,15 @@ build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
   stamp="$REPO alerts-links $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
-  # /usr/bin/swiftc is a stub without the command line tools; a failed build is not retried until the source changes.
+  # An out-of-date app would still answer mac-tidy:// links the old way: it goes, even if no new one can be built.
+  if [ -d "$NOTIFY_APP" ]; then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$NOTIFY_APP" >/dev/null 2>&1
+    rm -rf "$NOTIFY_APP"
+  fi
+  # /usr/bin/swiftc is a stub without the command line tools; a failed build is retried after a day.
   xcode-select -p >/dev/null 2>&1 && command -v swiftc >/dev/null || return 1
-  [ "$(cat "$NOTIFY_DIR/build-failed" 2>/dev/null)" = "$stamp" ] && return 1
+  [ "$(cat "$NOTIFY_DIR/build-failed" 2>/dev/null)" = "$stamp" ] &&
+    [ $(( $(date +%s) - $(stat -f %m "$NOTIFY_DIR/build-failed" 2>/dev/null || echo 0) )) -lt 86400 ] && return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
   cat >"$NOTIFY_APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -268,7 +274,8 @@ epoch_of() { # epoch_of <file> <default>: the number in it, or the default when 
 # A lock older than this, or held by a pid that is no longer mac-tidy, is left over from a crash or reboot.
 lock_stale() { # lock_stale <lock dir> <max age s> <command the holder must be running>
   local holder; holder=$(cat "$1/pid" 2>/dev/null)
-  [ $(( $(date +%s) - $(stat -f %m "$1" 2>/dev/null || echo 0) )) -ge "$2" ] && return 0
+  local m; m=$(stat -f %m "$1" 2>/dev/null) || return 1   # gone: someone else has just released it
+  [ $(( $(date +%s) - m )) -ge "$2" ] && return 0
   [ -n "$holder" ] || return 1   # just created; the pid file follows
   kill -0 "$holder" 2>/dev/null || return 0
   ps -o command= -p "$holder" 2>/dev/null | grep -q "$3" || return 0

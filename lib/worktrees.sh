@@ -78,7 +78,9 @@ tidy_worktrees() {
         [ $(( NOW - updated )) -ge $((PR_GRACE_H * 3600)) ] || continue
         # Checked out or committed to after the PR closed (a reused branch name, or new work): keep.
         gitdir=$(git -C "$wt" rev-parse --absolute-git-dir)
-        mtime=$(stat -f %m "$gitdir/logs/HEAD" 2>/dev/null || stat -f %m "$gitdir/HEAD" 2>/dev/null)
+        # The last reflog entry's time: git gc rewrites the file, so its mtime says nothing.
+        mtime=$(tail -1 "$gitdir/logs/HEAD" 2>/dev/null | awk -F'\t' '{n=split($1, a, " "); print a[n-1]}')
+        case $mtime in '' | *[!0-9]*) mtime=$(stat -f %m "$gitdir/HEAD" 2>/dev/null) ;; esac
         if [ -n "$mtime" ] && [ "$mtime" -gt "$updated" ]; then keep "$(basename "$wt"): used after its PR closed"; continue; fi
         # Keep commits made after the PR closed that exist nowhere else.
         if [ "$head" != "$oid" ] && ! git -C "$wt" merge-base --is-ancestor "$head" "$oid" 2>/dev/null &&

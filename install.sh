@@ -88,7 +88,7 @@ uninstall() {
   # The notifier app also handles mac-tidy:// links; unregister it so they go nowhere.
   local app="$HOME/Library/Application Support/mac-tidy"
   if [ -d "$app/mac-tidy.app" ]; then
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app/mac-tidy.app" 2>/dev/null
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app/mac-tidy.app" 2>/dev/null || true
     rm -rf "$app"; echo "removed the mac-tidy notifier app"
   fi
   if [ "${1:-}" = --purge ]; then

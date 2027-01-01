@@ -63,7 +63,7 @@ real_jobs() {
         c = cmd[p]
         if (p in pd || wrapper(c)) continue
         if (par[p] in pd && !(par[p] in seen)) { seen[par[p]]=1; print par[p] " " substr(cmd[par[p]], 1, 90) }
-        else if (runner(c) && !under(p) && !old[p] && c !~ / (--watch|-w|watch)( |$)/) print p " " substr(c, 1, 90)
+        else if (runner(c) && !under(p) && !old[p] && c !~ / --watch(All)?( |=|$)/ && !(c ~ /vitest/ && c ~ / (-w|watch|dev)( |$)/)) print p " " substr(c, 1, 90)
       }
     }' | sort -u -k1,1
 }
@@ -93,7 +93,7 @@ ahead() {
     [ -f "$t" ] && [ "$t" != "$TICKET" ] || continue
     # Dead hooks, reused pids and tickets older than any wait are left over from a crash or reboot.
     if ! kill -0 "${t##*.}" 2>/dev/null || ! ps -o command= -p "${t##*.}" 2>/dev/null | grep -q claude-gate ||
-      [ $(( NOW - $(stat -f %m "$t" 2>/dev/null || echo 0) )) -gt $((GATE_WAIT_S + 120)) ]; then rm -f "$t"; continue; fi
+      [ $(( NOW - $(stat -f %m "$t" 2>/dev/null || echo "$NOW") )) -gt 1920 ]; then rm -f "$t"; continue; fi   # past the hook's 1800 s timeout
     [[ $(basename "$t") < $(basename "$TICKET") ]] && n=$((n + 1))
   done
   echo "$n"
