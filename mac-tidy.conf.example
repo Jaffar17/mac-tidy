@@ -64,7 +64,7 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"   # while such a lock exists, no container
 # COLIMA_MEMORY=6           # GiB
 
 # ---- Worktrees ----
-WORKTREE_ROOTS=()                # folders whose repos' worktrees may be removed once their PR is done, e.g. ("$HOME/code"); empty = off
+WORKTREE_ROOTS=()                # folders whose repos' worktrees may be removed once their PR is done, e.g. ("$HOME/code"); empty = off; not inside Desktop, Documents or iCloud Drive (see README, "Where your repos live")
 PR_GRACE_H=24
 
 # Close with Claude (report buttons and mac-tidy.sh close --claude):
