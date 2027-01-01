@@ -2,6 +2,31 @@
 
 Thanks for helping. mac-tidy stops processes, quits apps, stops containers, deletes worktrees and restarts a VM without anyone watching, so its main rule is to keep things. A change that frees more memory but could lose someone's work will not be merged.
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Security problems go through [private reporting](SECURITY.md), not public issues.
+
+## Ways to help
+
+- **Pick up an issue.** Known gaps are [open issues](https://github.com/Jaffar17/mac-tidy/issues), labelled by priority (`priority: high`, `normal`, `low`). `good first issue` ones are small and self-contained; `needs design doc` ones need the design agreed first. Comment on the issue so it can be assigned to you before you start.
+- **Report a problem or a gap.** Use the issue templates; see [reporting a problem](#reporting-a-problem).
+- **Try it on a different Mac.** It has mostly been tested on a 16 GB Apple Silicon Mac. Reports from 8 GB, 32 GB+ or Intel Macs, and from Docker Desktop, OrbStack, Rancher or Podman users, are especially useful.
+
+## Using AI tools
+
+AI tools are welcome here. mac-tidy itself was designed and built with the help of AI: Claude and Claude Code were used for design, code, tests, reviews and docs, and every change was read, tested and owned by the maintainer.
+
+The same is expected of contributions:
+
+- **Declare it.** Say in your PR (the template has a section) which tools you used and for what: design doc, code, tests, docs. "None" is fine too.
+- **Own it.** You have read and understand every line you submit, you have run the tests yourself, and you can explain any part of it in review. "The AI wrote it" isn't an answer to a review question.
+- **Start with a design doc.** Any change to how mac-tidy behaves needs one (below), whether or not you used AI. It's where the safety questions get answered before code.
+- **Keep it small and real.** Don't submit large generated changes nobody asked for, or issues and reviews written to look busy. Test output in a PR must be from a real run.
+
+## Design docs
+
+Every change to behaviour starts with a short design doc in [`docs/design/`](docs/design/), copied from [the template](docs/design/TEMPLATE.md): the problem, the proposal, what it could stop or remove by mistake and how that's prevented, how it scales to any Mac, alternatives, and how it will be tested. A page is usually enough.
+
+Open it as a draft PR, or as the first commit of your PR, and link it from the issue. Once it's agreed, the code can follow in the same PR. Typo fixes, docs-only and test-only changes don't need one.
+
 ## Ground rules
 
 Every change must keep these guarantees. A PR that loosens one of them needs a clear reason in its description.
@@ -54,13 +79,15 @@ Logic that picks what to stop gets a fixture case in `tests/activity_test.sh`; a
 ## Opening a pull request
 
 1. Fork the repo, or create a branch if you have access. Never push to `main` directly.
-2. Keep each PR to one change, in small commits with plain messages ("Skip worktrees with locked index").
-3. In the description, say what changed, why, and how you tested it. Note any effect on the ground rules above.
-4. Update the README if behaviour, settings or commands change. Update `skill/SKILL.md` if Claude Code should use it differently.
+2. For a change to behaviour, get the [design doc](#design-docs) agreed first.
+3. Keep each PR to one change, in small commits with plain messages ("Skip worktrees with locked index").
+4. Fill in the PR template: what changed and why, the design doc, [AI use](#using-ai-tools), the effect on the ground rules above, and how you tested it.
+5. Update the README if behaviour, settings or commands change. Update `skill/SKILL.md` if Claude Code should use it differently. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
+6. The maintainer reviews and merges. There is no CI, so the test output you paste is what gets checked: run them for real.
 
 ## Reporting a problem
 
-Open an issue with:
+Open an issue (the bug report template asks for all of this) with:
 
 - what happened and what you expected
 - the output of `./mac-tidy.sh stats` and `./mac-tidy.sh log 3`
@@ -69,4 +96,4 @@ Open an issue with:
 
 Remove folder names, branch names or anything private from the log lines before posting.
 
-If mac-tidy removed or killed something it should have kept, say so in the title. Those issues come first.
+If mac-tidy removed or killed something it should have kept, start the title with **[kept wrong]**. Those issues come first.

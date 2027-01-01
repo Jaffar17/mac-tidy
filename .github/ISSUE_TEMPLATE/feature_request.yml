@@ -1,0 +1,32 @@
+name: Idea or gap
+description: Something mac-tidy should handle, or handle better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [open issues](https://github.com/Jaffar17/mac-tidy/issues) first: it may already be there.
+        If you'd like to build it yourself, say so below. Changes to behaviour start with a short design doc ([docs/design](https://github.com/Jaffar17/mac-tidy/tree/main/docs/design)).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong or is missing today, and in what setup (RAM, runtime, how many sessions).
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like mac-tidy to do
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Could it stop or remove something it shouldn't?
+      description: mac-tidy's first rule is to keep things. Note any risk you can see.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Would you like to build it?
+      options: ["no, just suggesting", "yes, I'll write the design doc", "maybe, with some help"]

@@ -1,5 +1,7 @@
 # mac-tidy
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/Jaffar17/mac-tidy?include_prereleases)](https://github.com/Jaffar17/mac-tidy/releases) ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+
 A memory manager for engineers on a Mac, built for agentic engineering: several Claude Code sessions working in parallel, each in its own git worktree, each running its own builds, type checks, tests and containers.
 
 That way of working runs a laptop out of memory fast. Every session starts its own Pants daemon, its own `pytest -n 10`, its own `docker compose up`. A 16 GB Mac can be running 20 GB of build tooling with nobody at the keyboard to notice. macOS reports memory as "free" right up to the point where it freezes, because it counts memory it can swap out as free.
@@ -230,8 +232,17 @@ If notifications are turned off, mac-tidy logs that and still shows each one thr
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh`, `bash tests/activity_test.sh` and `bash tests/safety_test.sh` before a PR.
+Contributions are welcome. Known gaps are [open issues](https://github.com/Jaffar17/mac-tidy/issues), labelled by priority; `good first issue` ones are a good start. Comment on one to pick it up.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version:
+
+- Never trade safety for more freed memory.
+- Changes to behaviour start with a short [design doc](docs/design/).
+- AI tools are welcome (mac-tidy was built with them); declare what you used in the PR, and understand every line you submit.
+- Keep it bash 3.2, run `bash tests/schedule_test.sh`, `bash tests/activity_test.sh` and `bash tests/safety_test.sh`, and show a `dry-run` in the PR.
+
+Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately ([SECURITY.md](SECURITY.md)). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT, see LICENSE.
+MIT, see [LICENSE](LICENSE).
