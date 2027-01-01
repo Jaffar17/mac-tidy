@@ -38,7 +38,8 @@ body:
     id: macos
     attributes:
       label: macOS version, and RAM
-      placeholder: "macOS 16.2, 16 GB"
+      placeholder: "macOS 26.2, 16 GB"
+      description: "sw_vers -productVersion, and the memory shown in About This Mac"
     validations:
       required: true
   - type: dropdown

@@ -6,7 +6,7 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Security
 
 ## Ways to help
 
-- **Pick up an issue.** Known gaps are [open issues](https://github.com/Jaffar17/mac-tidy/issues), labelled by priority (`priority: high`, `normal`, `low`). `good first issue` ones are small and self-contained; `needs design doc` ones need the design agreed first. Comment on the issue so it can be assigned to you before you start.
+- **Pick up an issue.** Known gaps are [open issues](https://github.com/Jaffar17/mac-tidy/issues), labelled by priority (`priority: high`, `priority: normal`, `priority: low`). `good first issue` ones are small and self-contained. `needs design doc` ones have open design questions, so agree the design doc before writing code. `safety` marks anything that could stop or remove the wrong thing. Comment on the issue so it can be assigned to you before you start.
 - **Report a problem or a gap.** Use the issue templates; see [reporting a problem](#reporting-a-problem).
 - **Try it on a different Mac.** It has mostly been tested on a 16 GB Apple Silicon Mac. Reports from 8 GB, 32 GB+ or Intel Macs, and from Docker Desktop, OrbStack, Rancher or Podman users, are especially useful.
 
@@ -18,14 +18,19 @@ The same is expected of contributions:
 
 - **Declare it.** Say in your PR (the template has a section) which tools you used and for what: design doc, code, tests, docs. "None" is fine too.
 - **Own it.** You have read and understand every line you submit, you have run the tests yourself, and you can explain any part of it in review. "The AI wrote it" isn't an answer to a review question.
-- **Start with a design doc.** Any change to how mac-tidy behaves needs one (below), whether or not you used AI. It's where the safety questions get answered before code.
+- **Start with a design doc.** Every code change needs one (below), whether or not you used AI. It's where the safety questions get answered.
 - **Keep it small and real.** Don't submit large generated changes nobody asked for, or issues and reviews written to look busy. Test output in a PR must be from a real run.
 
 ## Design docs
 
-Every change to behaviour starts with a short design doc in [`docs/design/`](docs/design/), copied from [the template](docs/design/TEMPLATE.md): the problem, the proposal, what it could stop or remove by mistake and how that's prevented, how it scales to any Mac, alternatives, and how it will be tested. A page is usually enough.
+Every code change comes with a short design doc in [`docs/design/`](docs/design/), copied from [the template](docs/design/TEMPLATE.md): the problem, the proposal, what it could stop or remove by mistake and how that's prevented, how it scales to any Mac, alternatives, and how it will be tested. A page is usually enough; for a small fix, a few lines per heading.
 
-Open it as a draft PR, or as the first commit of your PR, and link it from the issue. Once it's agreed, the code can follow in the same PR. Typo fixes, docs-only and test-only changes don't need one.
+The doc is discussed on the PR and linked from the issue. Put it in the PR as its first commit:
+
+- For issues labelled `needs design doc`, or anything that adds a setting or changes what gets stopped, quit, removed or blocked, open the PR as a draft with only the doc, and add code once the doc is agreed.
+- For everything else, the doc and the code can come together in one PR.
+
+Typo fixes, docs-only and test-only changes don't need a design doc.
 
 ## Ground rules
 
@@ -79,7 +84,7 @@ Logic that picks what to stop gets a fixture case in `tests/activity_test.sh`; a
 ## Opening a pull request
 
 1. Fork the repo, or create a branch if you have access. Never push to `main` directly.
-2. For a change to behaviour, get the [design doc](#design-docs) agreed first.
+2. Add a [design doc](#design-docs) as the first commit; where that section says so, get it agreed before adding code.
 3. Keep each PR to one change, in small commits with plain messages ("Skip worktrees with locked index").
 4. Fill in the PR template: what changed and why, the design doc, [AI use](#using-ai-tools), the effect on the ground rules above, and how you tested it.
 5. Update the README if behaviour, settings or commands change. Update `skill/SKILL.md` if Claude Code should use it differently. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
@@ -96,4 +101,4 @@ Open an issue (the bug report template asks for all of this) with:
 
 Remove folder names, branch names or anything private from the log lines before posting.
 
-If mac-tidy removed or killed something it should have kept, start the title with **[kept wrong]**. Those issues come first.
+If mac-tidy removed or killed something it should have kept, start the title with **[kept wrong]**. Those issues get the `safety` label and come first.

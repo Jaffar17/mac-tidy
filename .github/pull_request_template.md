@@ -8,10 +8,13 @@
 
 ## AI use
 
-<!-- AI tools are welcome; just declare them. Tick one and fill it in. -->
+<!-- AI tools are welcome; just declare them. Tick one of the first two and fill it in. -->
 
 - [ ] No AI tools were used
 - [ ] AI tools were used: <!-- which tools, and for what: design doc, code, tests, docs -->
+
+Required either way:
+
 - [ ] I have read and understand every line of this change, and I can explain it in review
 
 ## Safety
