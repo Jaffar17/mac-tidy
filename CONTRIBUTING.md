@@ -12,14 +12,13 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Security
 
 ## Using AI tools
 
-AI tools are welcome here. mac-tidy itself was designed and built with the help of AI: Claude and Claude Code were used for design, code, tests, reviews and docs, and every change was read, tested and owned by the maintainer.
+AI tools are welcome here. mac-tidy itself was designed and built with the help of AI: Claude and Claude Code were used for design, code, tests, reviews and docs, with the maintainer setting the design and testing every change.
 
-The same is expected of contributions:
+Contributions work the same way:
 
 - **Declare it.** Say in your PR (the template has a section) which tools you used and for what: design doc, code, tests, docs. "None" is fine too.
-- **Own it.** You have read and understand every line you submit, you have run the tests yourself, and you can explain any part of it in review. "The AI wrote it" isn't an answer to a review question.
-- **Start with a design doc.** Every code change needs one (below), whether or not you used AI. It's where the safety questions get answered.
-- **Keep it small and real.** Don't submit large generated changes nobody asked for, or issues and reviews written to look busy. Test output in a PR must be from a real run.
+- **Start with a design doc.** Every code change needs one (below), whether or not you used AI. It's where the design and the safety questions get settled.
+- **Test it for real.** Run the tests, and a `dry-run` where it matters, and paste the output. Together with the design doc, that's what review relies on.
 
 ## Design docs
 
