@@ -98,7 +98,8 @@ function render() {
   if (runs.length) f += `<path d="${path('free_before')}" fill="none" stroke="var(--soft)" stroke-width="2"/><path d="${path('free_after')}" fill="none" stroke="var(--b)" stroke-width="2.5"/><text x="${W}" y="14" text-anchor="end">grey: before · teal: after · red: low-memory line</text>`;
   document.getElementById('free').innerHTML = f;
   // flags
-  const last = all[all.length - 1];
+  // The quiet daemon checks record no recommendations: use the latest full run.
+  const last = [...all].reverse().find(r => r.trigger !== 'daemons' && r.trigger !== 'pants') || all[all.length - 1];
   const fl = last ? last.flagged : [];
   const withCmd = fl.filter(x => x.cmd);
   window.allCmds = withCmd.map(x => x.cmd).join('\n');

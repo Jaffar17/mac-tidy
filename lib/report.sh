@@ -77,6 +77,7 @@ stats() {
   [ "${2:-}" = --json ] && { echo "$json"; return; }
   echo "mac-tidy, $([ "$span" = today ] && echo today || echo "last $span days")"
   jq -r '
+    def full: (map(select(.trigger != "daemons" and .trigger != "pants")) | last) // last;
     def gb: if . >= 1024 then "\(. / 1024 * 10 | floor / 10) GB" else "\(.) MB" end;
     def cnt(c): [.[].done[] | select(.cat == c)] | length;
     def sum(c): [.[].done[] | select(.cat == c) | .mb] | add // 0;
@@ -89,12 +90,12 @@ stats() {
     "  Colima restarts    \([.[].done[] | select(.cat=="colima" and (.what | startswith("stop")))] | length)",
     "  worktrees removed  \(cnt("worktree")) (\(cnt("branch")) merged branches deleted)",
     "  last run           \(last | .ts[0:16] | sub("T"; " ")) \(last.trigger), freed \(last.freed_mb | gb)",
-    (if (last.flagged | length) > 0 then "\nneeds you (from the last run)", (last.flagged[] | "  \(.name)  \(.mb | gb)  \(.state)\n      \(.hint)") else empty end),
-    (if ([last.flagged[] | select((.cmd // "") != "")] | length) > 0 then
+    (if (full.flagged | length) > 0 then "\nneeds you (from the last run)", (full.flagged[] | "  \(.name)  \(.mb | gb)  \(.state)\n      \(.hint)") else empty end),
+    (if ([full.flagged[] | select((.cmd // "") != "")] | length) > 0 then
       "\nrecommended to close (mac-tidy.sh close picks them up fresh, runs the ones you choose, or hands them to Claude)",
-      ([last.flagged[] | select((.cmd // "") != "")] | to_entries[] | "  \(.key + 1). \(.value.name)  \(.value.mb | gb)  (\(.value.state))\n       \(.value.cmd)")
+      ([full.flagged[] | select((.cmd // "") != "")] | to_entries[] | "  \(.key + 1). \(.value.name)  \(.value.mb | gb)  (\(.value.state))\n       \(.value.cmd)")
      else empty end),
-    (if ([last.kept[] | select(test("Colima"))] | length) > 0 then "\nColima: " + ([last.kept[] | select(test("Colima"))][0]) else empty end)
+    (if ([full.kept[] | select(test("Colima"))] | length) > 0 then "\nColima: " + ([full.kept[] | select(test("Colima"))][0]) else empty end)
     end' <<<"$json"
   echo
   echo "now"
@@ -119,9 +120,10 @@ show_log() {
 digest() {
   local since msg
   since=$(since_epoch today)
-  msg=$(jq -s -r --argjson s "$since" '[.[] | select(.epoch >= $s)] |
+  msg=$(jq -s -r --argjson s "$since" 'def full: (map(select(.trigger != "daemons" and .trigger != "pants")) | last) // last;
+    [.[] | select(.epoch >= $s)] |
     "\([.[].freed_mb] | add // 0) MB freed in \(length) runs · \([.[].done[] | select(.cat=="pantsd" or .cat=="process")] | length) processes, \([.[].done[] | select(.cat=="app")] | length) apps, \([.[].done[] | select(.cat=="container")] | length) containers stopped · \([.[].done[] | select(.cat=="worktree")] | length) worktrees removed" +
-    (if length > 0 and (last.flagged | length) > 0 then " · \(last.flagged | length) need you" else "" end)' "$RUNS" 2>/dev/null)
+    (if length > 0 and (full.flagged | length) > 0 then " · \(full.flagged | length) need you" else "" end)' "$RUNS" 2>/dev/null)
   [ -n "$msg" ] && notify "mac-tidy today" "$msg"
   date -r "$NOW" +%F >"$STATE/last-digest"
 }
@@ -218,7 +220,7 @@ claude_open() {
   [ "${last#*|}" = "$key" ] && [ $((NOW - ${last%%|*})) -lt 60 ] && return 0
   echo "$NOW|$key" >"$d/last"
   jq -r --arg ts "$run" --arg it "$item" -s '
-    (if $ts == "" then last else (map(select(.ts == $ts)) | last) end) // empty | .flagged | to_entries[]
+    (if $ts == "" then (map(select(.trigger != "daemons" and .trigger != "pants")) | last) else (map(select(.ts == $ts)) | last) end) // empty | .flagged | to_entries[]
     | select($it == "all" or (.key | tostring) == $it) | .value | [.name, (.mb | tostring), .state, .hint, (.cmd // "")] | @tsv' "$RUNS" >"$d/items.tsv"
   [ -s "$d/items.tsv" ] || { notify "mac-tidy" "That recommendation is no longer in the records; run mac-tidy.sh close for a fresh list."; return 1; }
   awk -F'\t' '$5!=""' "$d/items.tsv" >"$d/with.tsv"; awk -F'\t' '$5==""' "$d/items.tsv" >"$d/without.tsv"

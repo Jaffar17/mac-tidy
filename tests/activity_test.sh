@@ -197,6 +197,9 @@ claude_open all "2026-12-31T19:00:00+0500"
 ok "a click delivered twice opens one session" '[ "$OPENED" = 1 ]'
 claude_open 0 "2026-12-31T19:00:00+0500"
 ok "one item opens a session with just that item" '[ "$OPENED" = 2 ] && grep -q Chrome "$TMP/prompt.out" && ! grep -q "claude," "$TMP/prompt.out"'
+printf '%s\n' '{"ts":"2026-12-31T19:05:00+0500","trigger":"daemons","flagged":[]}' >>"$RUNS"
+claude_open 0
+ok "without a run time, the latest full run is used, not a quiet daemon check" 'grep -q Chrome "$TMP/prompt.out"'
 unset -f open_claude
 
 # pantsd limit: 2 busy, 1 past the idle rule, 3 recent (12, 8 and 2 min idle); limit 3 leaves room for 1 idle.
