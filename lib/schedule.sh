@@ -42,7 +42,7 @@ sample_due() { [ $((NOW - $(cat "$STATE/last-sample" 2>/dev/null || echo 0))) -g
 memory_low() {
   local p; p=$(mem_pressure)
   [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$p" -ge 4 ] ||
-    { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge $((WATCH_SWAP_GB * 1024)) ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
+    { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge "$(watch_swap_mb)" ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
 }
 # Warning zone: flag heavy things (in use too) and tell the user, before cleanup can no longer help.
 flag_zone() {
@@ -75,5 +75,5 @@ digest_due() {
 }
 describe_schedule() {
   printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free or swap over %s GB and growing under pressure' \
-    "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT" "$WATCH_SWAP_GB"
+    "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT" "$(awk -v m="$(watch_swap_mb)" 'BEGIN{printf "%g", int(m/1024*10)/10}')"
 }

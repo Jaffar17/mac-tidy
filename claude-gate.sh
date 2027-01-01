@@ -17,14 +17,16 @@ case ${1:-} in
   *)
     cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
     # Cheap word check before loading anything: most commands are light.
-    grep -qE 'docker|colima|nerdctl|podman|pants|pytest|py\.test|go +test|make|yarn|pnpm|npm|jest|vitest' <<<"$cmd" || exit 0 ;;
+    extra=$(sed -n 's/^GATE_EXTRA=//p' "${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}" 2>/dev/null | tail -1)
+    extra=${extra%%[[:space:]]#*}; extra=${extra//[\"\']/}; extra=${extra%%[[:space:]]*}
+    grep -qE "docker|colima|nerdctl|podman|pants|pytest|py\.test|go +test|make|yarn|pnpm|npm|jest|vitest|cargo|gradle|mvn|bazel|buck2|sbt|rspec|rake|rails|swift|dotnet|xcodebuild|mix|phpunit|tox|nox|ctest${extra:+|$extra}" <<<"$cmd" || exit 0 ;;
 esac
 
 for f in core schedule; do . "$REPO/lib/$f.sh" || exit 0; done
 TRIGGER=gate
 [ -n "${MAC_TIDY_GATE_WAIT_S:-}" ] && GATE_WAIT_S=$MAC_TIDY_GATE_WAIT_S   # for tests
-[ "$GATE" = 1 ] || exit 0
-[ "$MODE" = hook ] && { grep -qE "$GATE_HEAVY" <<<"$cmd" || exit 0; }
+[ "$GATE" = 1 ] || [ "$MODE" = jobs ] || exit 0
+[ "$MODE" = hook ] && { grep -qE "$GATE_HEAVY" <<<"$(without_heredocs <<<"$cmd" | sed -E "s/$GATE_LIGHT/ /g")" || exit 0; }
 [ "$MODE" = wait ] && GATE_WAIT_S=$GATE_RETRY_WAIT_S
 NOW=$(date +%s)
 HELD=$STATE/gate/held QUEUE=$STATE/gate/queue LOCKD=$STATE/gate/lock
@@ -33,12 +35,16 @@ mkdir -p "$HELD" "$QUEUE" || exit 0
 # Real heavy jobs: busy pantsd (one with children), Docker builds/runs, test runners. A runner under pantsd or
 # under another runner is part of that job. Shell wrappers (Claude runs commands as zsh -c '...') are ignored.
 real_jobs() {
-  { if [ -n "${MAC_TIDY_GATE_PS:-}" ]; then cat "$MAC_TIDY_GATE_PS"; else ps -axo pid=,ppid=,command=; fi; } | awk '
+  { if [ -n "${MAC_TIDY_GATE_PS:-}" ]; then cat "$MAC_TIDY_GATE_PS"; else ps -axo pid=,ppid=,command=; fi; } | GATE_EXTRA="$GATE_EXTRA" awk '
+    BEGIN { extra = ENVIRON["GATE_EXTRA"] }
     function wrapper(c) { return c ~ /^(\/bin\/|\/usr\/bin\/)?(zsh|bash|sh) (-[a-z]+ )*-c / }
     function runner(c) {
       return c ~ /(^|\/)(pytest|py\.test)( |$)/ || c ~ /(^|\/)python[0-9.]*( -[^ ]+)* (-m pytest|[^ ]*\/(pytest|py\.test))( |$)/ ||
              c ~ /(^|\/)go test( |$)/ || c ~ /(^|\/)(jest|vitest)( |$)/ || c ~ /(^|\/)node( -[^ ]+)* [^ ]*\/(jest|vitest)(\.[mc]?js)?( |$)/ ||
-             c ~ /(^|\/)docker(-compose)?( +-[^ ]+( [^- ][^ ]*)?)* +((compose|buildx)( +-[^ ]+( [^- ][^ ]*)?)* +)?(run|build|up)( |$)/
+             c ~ /(^|\/)docker(-compose)?( +-[^ ]+( [^- ][^ ]*)?)* +((compose|buildx)( +-[^ ]+( [^- ][^ ]*)?)* +)?(run|build|up)( |$)/ ||
+             c ~ /(^|\/)(cargo( \+[^ ]+)? (build|test|check|clippy|bench|nextest)|bazel(isk)? (build|test|coverage)|buck2 (build|test)|swift-(build|test)|dotnet (build|test)|xcodebuild|mix (test|compile)|phpunit|rspec|tox|nox|ctest)( |$)/ ||
+             (c ~ /GradleWrapperMain|org\.gradle\.launcher\.GradleMain|plexus\.classworlds\.launcher\.Launcher/ && c !~ /bootRun|quarkusDev|spring-boot:run|exec:java|jetty:run| run( |$)/) ||
+             (extra != "" && c ~ ("(^|/)(" extra ")( |$)"))
     }
     function under(p,  q, i) {
       q = par[p]

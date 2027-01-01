@@ -144,6 +144,25 @@ pnpm --filter web run test:unit --run
 npx vitest run
 FOO=1 timeout 600 pytest
 podman run img
+cargo test --workspace
+cargo +nightly build
+./gradlew build
+gradle test
+mvn -q verify
+./mvnw package
+bazel test //...
+bazelisk build //app
+buck2 test //x:y
+bundle exec rspec spec/models
+rails test
+rake spec
+swift test
+dotnet test
+xcodebuild -scheme App test
+mix test
+tox -e py312
+sbt test
+phpunit
 EOF
 while IFS= read -r c; do ok "gate passes: $c" '! heavy "$c"'; done <<'EOF'
 docker ps
@@ -159,7 +178,30 @@ ls -la
 colima list
 pants list :: && git push origin x-test
 grep -r pytest src
+cargo fmt
+swift --version
+bazel info
+brew install maven
+git commit -m "bump gradle wrapper"
 EOF
+ok "the gate is off unless you turn it on" '[ "$GATE" = 0 ]'
+hd=$(printf '%s\n' "cat > t.txt <<'EOF'" "pytest -n 10" "cargo test" "EOF" "git add t.txt")
+ok "text in a heredoc is not a command" '! without_heredocs <<<"$hd" | grep -qE "$GATE_HEAVY"'
+hd=$(printf '%s\n' "python3 - <<PY" "x = 1" "PY" "pytest -q")
+ok "a command after a heredoc still counts" 'without_heredocs <<<"$hd" | grep -qE "$GATE_HEAVY"'
+gate_hook() { GATE=1 bash -c 'REPO=$1; . "$REPO/lib/core.sh"; grep -qE "$GATE_HEAVY" <<<"$(without_heredocs <<<"$2" | sed -E "s/$GATE_LIGHT/ /g")"' _ "$REPO" "$1"; }
+ok "version and stop calls are light" '! gate_hook "./gradlew --stop" && ! gate_hook "mvn -v" && ! gate_hook "sbt --version"'
+ok "a light call chained with a heavy one still counts" 'gate_hook "./gradlew --stop && pytest -q"'
+long=$(printf 'pytest -q\n'; for i in $(seq 1 2500); do echo "echo line $i"; done)
+ok "a very long heavy command still counts" 'gate_hook "$long"'
+printf 'GATE_EXTRA=mytool   # my build\n' >"$W/conf-extra2"
+ok "GATE_EXTRA with a comment works, with the usual prefixes" '( MAC_TIDY_CONF=$W/conf-extra2; . "$REPO/lib/core.sh"; for c in "mytool --all" "FOO=1 mytool" "zsh -c '"'"'mytool'"'"'" "mytool;"; do grep -qE "$GATE_HEAVY" <<<"$c" || exit 1; done )'
+printf 'GATE_EXTRA="foo("\n' >"$W/conf-bad"
+ok "an invalid GATE_EXTRA is ignored, the gate keeps working" '( MAC_TIDY_CONF=$W/conf-bad; . "$REPO/lib/core.sh" 2>/dev/null; [ -z "$GATE_EXTRA" ] && grep -qE "$GATE_HEAVY" <<<"pytest -q" )'
+ok "a here-string is not a heredoc" '[ "$(without_heredocs <<<"grep x <<<y")" = "grep x <<<y" ]'
+printf 'GATE_EXTRA=mytool\n' >"$W/conf-extra"
+ok "GATE_EXTRA adds your own heavy programs" '( MAC_TIDY_CONF=$W/conf-extra; . "$REPO/lib/core.sh"; grep -qE "$GATE_HEAVY" <<<"mytool --all" && ! grep -qE "$GATE_HEAVY" <<<"mytoolbox" )'
+ok "the swap trigger scales with RAM" '( WATCH_SWAP_GB=""; ram_mb() { echo 16384; }; [ "$(watch_swap_mb)" = 6144 ] && ram_mb() { echo 65536; } && [ "$(watch_swap_mb)" = 24576 ] && WATCH_SWAP_GB=4 && [ "$(watch_swap_mb)" = 4096 ] )'
 
 # Gate job counting from a process table: Claude's zsh wrappers never count; a runner under pantsd or another
 # runner is part of that job.
@@ -174,9 +216,14 @@ cat >"$TMP/ps" <<'EOF'
 201 200 /cache/pex -I sandbox pytest-runner pytest
 300 1 pantsd [/w/r2]
 400 1 /bin/zsh -c source /x/snap.sh && eval 'git status' < /dev/null
+500 1 cargo test --workspace
+501 500 /w/target/debug/deps/app-1234
+600 1 /usr/bin/java -cp /w/gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain build
+700 1 cargo run --bin server
+710 1 /usr/bin/java -cp /w/gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain bootRun
 EOF
 jobs=$(MAC_TIDY_GATE_PS=$TMP/ps bash "$REPO/claude-gate.sh" --jobs 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
-ok "gate counts each session's pytest once and a busy pantsd, never wrappers or idle pantsd" '[ "$jobs" = "101 112 200 " ]'
+ok "gate counts each session's pytest once and a busy pantsd, never wrappers or idle pantsd" '[ "$jobs" = "101 112 200 500 600 " ]'
 
 # Close commands for flagged items.
 ok "quit command for an app" '[ "$(quit_cmd "Google Chrome")" = "osascript -e '"'"'quit app \"Google Chrome\"'"'"'" ]'
@@ -193,6 +240,7 @@ OPENED=0; open_claude() { OPENED=$((OPENED + 1)); cp "$1" "$TMP/prompt.out"; }
 NOW=$(date +%s); rm -rf "$STATE/claude-open"
 claude_open all "2026-12-31T19:00:00+0500"
 ok "Close with Claude puts every item in the prompt, with commands" 'grep -q "command: echo q" "$TMP/prompt.out" && grep -q "claude, 6.8 GB" "$TMP/prompt.out"'
+ok "the prompt says sizes include swapped-out memory" 'grep -q "swapped out; ps RSS" "$TMP/prompt.out"'
 claude_open all "2026-12-31T19:00:00+0500"
 ok "a click delivered twice opens one session" '[ "$OPENED" = 1 ]'
 claude_open 0 "2026-12-31T19:00:00+0500"

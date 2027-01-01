@@ -128,6 +128,7 @@ show_config() {
     HISTORY_DAYS PR_GRACE_H REVIEW_WORKTREE_MAX_DAYS; do
     printf '%-24s %s\n' "$v" "${!v}"
   done
+  [ -z "$WATCH_SWAP_GB" ] && printf '%-24s %s\n' "  (in use)" "$(awk -v m="$(watch_swap_mb)" 'BEGIN{printf "%.1f GB, 3/8 of RAM", m/1024}')"
   printf '%-24s %s\n' WORKTREE_ROOTS "${WORKTREE_ROOTS[*]+"${WORKTREE_ROOTS[*]}"}"
   echo; describe_schedule; echo
   echo "settings file: $CONF"
