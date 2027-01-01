@@ -243,6 +243,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The short version:
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately ([SECURITY.md](SECURITY.md)). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+## Maintainer
+
+mac-tidy was created and is maintained by Jaffar Abbas ([@Jaffar17](https://github.com/Jaffar17)), who owns the project, reviews and merges changes, and decides its direction.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

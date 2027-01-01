@@ -2,6 +2,8 @@
 
 Thanks for helping. mac-tidy stops processes, quits apps, stops containers, deletes worktrees and restarts a VM without anyone watching, so its main rule is to keep things. A change that frees more memory but could lose someone's work will not be merged.
 
+mac-tidy is owned and maintained by Jaffar Abbas ([@Jaffar17](https://github.com/Jaffar17)). In these docs, "the maintainer" means him: he assigns issues, agrees design docs, reviews and merges.
+
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Security problems go through [private reporting](SECURITY.md), not public issues.
 
 ## Ways to help
