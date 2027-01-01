@@ -28,6 +28,13 @@ It never touches work in progress unless the Mac is about to stall, and it never
   - `docker`, for containers, on any runtime: Docker Desktop, Colima, OrbStack, Rancher Desktop or Podman;
   - Claude Code, for the gate and the `/mac-tidy` skill.
 
+### Where your repos live
+
+macOS doesn't let background jobs read Desktop, Documents or iCloud Drive (`~/Library/Mobile Documents`), and mac-tidy runs in the background. If your repos are in one of those folders, mac-tidy can't see inside them, so it leaves their Pants daemons and worktrees alone, without telling you. Pick one:
+
+- **Keep your repos somewhere else** (recommended), for example `~/code`. Nothing else to do.
+- **Give bash Full Disk Access:** System Settings > Privacy & Security > Full Disk Access, click **+**, press ⌘⇧G, type `/bin/bash` and add it. mac-tidy can then read those folders from its next minute. This gives every bash script on the Mac the same access, not just mac-tidy's, so only do it if you're comfortable with that.
+
 ### Install in five minutes
 
 1. **Get it and install it:**
@@ -55,7 +62,7 @@ Set these in `mac-tidy.conf` to match how you work. `./mac-tidy.sh config` shows
 | If you… | Set | What you get |
 |---|---|---|
 | run several Claude Code sessions in parallel | `GATE=1`, then `./install.sh` | heavy commands wait their turn instead of all starting at once |
-| keep a worktree per branch or per session | `WORKTREE_ROOTS=("$HOME/code")`: the folders that hold your repos | worktrees are removed `PR_GRACE_H` (24) hours after their PR is merged or closed; anything with work in it is kept |
+| keep a worktree per branch or per session | `WORKTREE_ROOTS=("$HOME/code")`: the folders that hold your repos ([not in Desktop, Documents or iCloud Drive](#where-your-repos-live) unless you allow it) | worktrees are removed `PR_GRACE_H` (24) hours after their PR is merged or closed; anything with work in it is kept |
 | use Docker for tests or local services | `CONTAINER_ACTION=stop` | containers idle for `CONTAINER_IDLE_MIN` (120) minutes are stopped, not just flagged |
 | use Colima | `COLIMA_CPU=4` and `COLIMA_MEMORY=6` (GB) | the VM is kept at that size, and restarted when it is idle |
 | leave apps open for days | `APP_AUTO_QUIT=1` | apps you haven't used for `APP_QUIT_IDLE_H` (4) hours are quit like ⌘Q; unsaved work makes the app ask first |
@@ -154,7 +161,7 @@ Out of the box it only stops what restarts by itself (idle build daemons, exited
 
 Known limits:
 - A worktree counts as in use when a process works inside it (a terminal, a build), or when it is open in a running VS Code, Cursor, Windsurf, VSCodium or JetBrains IDE, read from their saved window state. Other editors (Zed, Sublime Text, Xcode) count only through such a process.
-- launchd runs mac-tidy without access to folders macOS protects (Documents, Desktop, iCloud Drive). Keep worktrees elsewhere, or mac-tidy leaves their Pants daemons and worktrees alone because it can't read them.
+- mac-tidy can't read Desktop, Documents or iCloud Drive unless you allow it, so Pants daemons and worktrees there are left alone: see [where your repos live](#where-your-repos-live).
 
 ## Closing what it recommends
 
