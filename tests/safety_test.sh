@@ -102,4 +102,63 @@ printf '%s\n{"ts":"t2","epoch":%s,"trig' "{\"ts\":\"t1\",\"epoch\":$NOW}" "$NOW"
 prune_runs
 ok "a damaged last line is dropped, the rest kept" '[ "$(wc -l <"$RUNS" | tr -d " ")" = 1 ] && jq -s . "$RUNS" >/dev/null'
 
+# ---- Worktrees open in an editor count as in use (editors run from /) ----
+AS=$W/appsupport; export MAC_TIDY_APPSUPPORT=$AS; WT=$W/wt
+mkdir -p "$WT/a" "$WT/b" "$WT/c" "$WT/d" "$WT/e" "$AS/Code/User/globalStorage" "$AS/JetBrains/PyCharm2026.1/options"
+printf '{"windowsState":{},"backupWorkspaces":{"folders":[{"folderUri":"file://%s"}],"workspaces":[{"id":"1","configURIPath":"file://%s"}],"emptyWindows":[]}}\n' \
+  "$(sed 's/ /%20/g' <<<"$WT/a")" "$W/team.code-workspace" >"$AS/Code/User/globalStorage/storage.json"
+printf '{"folders":[{"path":"wt/b"},{"path":"wt/e"}]}\n' >"$W/team.code-workspace"
+cat >"$AS/JetBrains/PyCharm2026.1/options/recentProjects.xml" <<XML
+<map>
+  <entry key="$WT/c">
+    <value>
+      <RecentProjectMetaInfo opened="true" projectWorkspaceId="x">
+  </entry>
+  <entry key="$WT/d">
+    <value>
+      <RecentProjectMetaInfo projectWorkspaceId="y">
+  </entry>
+</map>
+XML
+printf '1\t0\tx\tx\t/\t/bin/zsh\n' >"$TMP/procs"
+editor_folders
+ok "an editor that isn't running keeps nothing" '[ -z "$(in_use_by "$WT/a")" ] && [ -z "$(in_use_by "$WT/c")" ]'
+printf '1\t0\tx\tx\t/\t/Applications/Visual Studio Code.app/Contents/MacOS/Electron\n2\t0\tx\tx\t/\t/Applications/PyCharm.app/Contents/MacOS/pycharm\n' >"$TMP/procs"
+editor_folders
+ok "a folder open in VS Code is in use" '[ "$(in_use_by "$WT/a")" = "Visual Studio Code" ]'
+ok "every folder in an open VS Code workspace is in use, even on one line" '[ "$(in_use_by "$WT/b")" = "Visual Studio Code" ] && [ "$(in_use_by "$WT/e")" = "Visual Studio Code" ]'
+ok "a project open in a JetBrains IDE is in use; a closed recent one isn't" '[ "$(in_use_by "$WT/c")" = "JetBrains IDE" ] && [ -z "$(in_use_by "$WT/d")" ]'
+ok "a window on one folder doesn't hold its siblings" '[ -z "$(in_use_by "$WT/d")" ]'
+
+# ---- The gate reads heredocs the way bash does ----
+nh() { without_heredocs <<<"$1" | grep -cE "$GATE_HEAVY"; }
+c1=$'git commit -m "see <<EOF"\npytest'
+c2=$'cat <<A <<B\npytest a\nA\npytest b\nB\nmake test'
+c3=$'cat <<\\EOF\npytest\nEOF\nls'
+c4=$'git commit -m "msg\nrun <<EOF\n"\npytest'
+c5=$'echo $((1<<2))\npytest'
+c6=$'git commit -m "$(cat <<\'EOF\'\nFix flaky suite\npytest tests/ now passes; make test too\nEOF\n)"'
+c7=$'gh pr create --title x --body "$(cat <<\'EOF\'\n## Test plan\nyarn test\nEOF\n)"'
+c8=$'echo $\'a\\\'b <<X\'\npytest'
+c9=$'echo $((x << y))\n(( n <<= 1 ))\npytest'
+c10=$'cat <<EOF \\\n  | sort\nbody\nEOF\nls'
+ok "<< inside quotes starts no heredoc: the next command still counts" '[ "$(nh "$c1")" = 1 ]'
+ok "two heredocs on one line: both bodies skipped, the command after counts" '[ "$(nh "$c2")" = 1 ]'
+ok "<<\\EOF is a heredoc" '[ "$(nh "$c3")" = 0 ]'
+ok "a quoted string over several lines hides its <<" '[ "$(nh "$c4")" = 1 ]'
+ok "an arithmetic shift is not a heredoc" '[ "$(nh "$c5")" = 1 ] && [ "$(nh "$c9")" = 1 ]'
+ok "a commit message in \"\$(cat <<'EOF' ...)\" is text" '[ "$(nh "$c6")" = 0 ]'
+ok "a PR body in \"\$(cat <<'EOF' ...)\" is text" '[ "$(nh "$c7")" = 0 ]'
+ok "an escaped quote in \$'...' doesn't end it" '[ "$(nh "$c8")" = 1 ]'
+ok "a heredoc line ending in a backslash continues before the body" '[ "$(without_heredocs <<<"$c10" | grep -c sort)" = 1 ]'
+
+# ---- Defaults scale with the Mac ----
+sz() { MAC_TIDY_RAM_MB=$1 MAC_TIDY_NCPU=$2 bash -c '. "$0/lib/core.sh"; echo "$PANTSD_MAX $PANTSD_MAX_WATCH $PANTSD_MAX_EMERGENCY $DAEMON_MAX $GATE_MAX_JOBS $FLAG_APP_MB $BG_CLEAN_MIN_MB $WATCH_SWAP_GROWTH_MB"' "$REPO" 2>/dev/null; }
+ok "128 GB flags stay at 8 GB an app, 4 GB a process" '[ "$(MAC_TIDY_RAM_MB=131072 bash -c ". \"\$0/lib/core.sh\"; echo \$FLAG_APP_MB \$FLAG_PROC_MB" "$REPO" 2>/dev/null)" = "8192 4096" ]'
+ok "16 GB, 10 CPUs: the old defaults" '[ "$(sz 16384 10)" = "3 2 2 3 2 2048 327 512" ]'
+ok "8 GB, 8 CPUs: one of each, smaller sizes" '[ "$(sz 8192 8)" = "1 1 1 1 1 1024 163 256" ]'
+ok "128 GB, 16 CPUs: more daemons, jobs bounded by CPUs" '[ "$(sz 131072 16)" = "25 16 16 25 4 8192 2621 4096" ]'
+printf 'PANTSD_MAX=5\nGATE_MAX_JOBS=abc\n' >"$W/conf2"
+ok "a value in the conf wins; a bad one falls back to the scaled value" '[ "$(MAC_TIDY_CONF=$W/conf2 sz 16384 10 | cut -d" " -f1-5)" = "5 3 3 3 2" ]'
+
 exit $fail

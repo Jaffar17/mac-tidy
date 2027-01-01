@@ -41,15 +41,20 @@ mark_run_slot() { run_slot >"$STATE/last-slot"; }
 sample_due() { [ $((NOW - $(epoch_of "$STATE/last-sample" 0))) -ge $((WATCH_EVERY_MIN * 60 - 10)) ]; }
 memory_low() {
   local p; p=$(mem_pressure)
-  [ "$(mem_free_pct)" -le "$WATCH_FREE_PCT" ] || [ "$p" -ge 4 ] ||
+  # Free % counts under memory pressure, which macOS judges for this Mac; a small Mac at rest sits near any
+  # fixed level. Half of it, or it with swap past the line, counts whatever the pressure reads.
+  local f; f=$(mem_free_pct); case $p in '' | *[!0-9]*) p=1 ;; esac
+  { [ "$p" -ge 2 ] && [ "$f" -le "$WATCH_FREE_PCT" ]; } || [ "$p" -ge 4 ] || [ "$f" -le $((WATCH_FREE_PCT / 2)) ] ||
+    { [ "$f" -le "$WATCH_FREE_PCT" ] && [ "$(swap_used_mb)" -ge "$(watch_swap_mb)" ]; } ||
     { [ "$p" -ge 2 ] && [ "$(swap_used_mb)" -ge "$(watch_swap_mb)" ] && [ "$(swap_growth_mb)" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
 }
 # Warning zone: flag heavy things (in use too) and tell the user, before cleanup can no longer help.
 flag_zone() {
   local p; p=$(mem_pressure)
-  local g; g=$(swap_growth_mb)
+  local g; g=$(swap_growth_mb); case $p in '' | *[!0-9]*) p=1 ;; esac
   # A high swap level counts only while it is still rising under pressure; macOS gives swap back slowly.
-  [ "$(mem_free_pct)" -le "$FLAG_ACTIVE_FREE_PCT" ] || [ "$p" -ge 4 ] ||
+  local f; f=$(mem_free_pct)
+  { [ "$p" -ge 2 ] && [ "$f" -le "$FLAG_ACTIVE_FREE_PCT" ]; } || [ "$p" -ge 4 ] || [ "$f" -le $((WATCH_FREE_PCT / 2)) ] ||
     { [ "$p" -ge 2 ] && [ "$g" -gt 0 ] && [ "$(swap_used_mb)" -ge "$(flag_swap_mb)" ]; } ||
     { [ "$p" -ge 2 ] && [ "$g" -ge "$WATCH_SWAP_GROWTH_MB" ]; }
 }
@@ -74,6 +79,6 @@ digest_due() {
   [ "$(cat "$STATE/last-digest" 2>/dev/null)" != "$(date -r "$NOW" +%F)" ]
 }
 describe_schedule() {
-  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run at <= %s%% free or swap over %s GB and growing under pressure' \
+  printf 'full run every %s min, %s, %s; memory checked every %s min, low-memory run under memory pressure at <= %s%% free, or swap over %s GB and growing' \
     "$RUN_EVERY_MIN" "${RUN_WINDOW:-all day}" "$RUN_DAYS" "$WATCH_EVERY_MIN" "$WATCH_FREE_PCT" "$(awk -v m="$(watch_swap_mb)" 'BEGIN{printf "%g", int(m/1024*10)/10}')"
 }

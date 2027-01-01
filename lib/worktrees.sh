@@ -1,8 +1,39 @@
 # shellcheck shell=bash
 # Git worktrees whose PR is merged or closed. Keeps anything with work in it.
 
-in_use_by() { # in_use_by <path>: prints "command (pid)" of a live process working inside it, pantsd aside
-  awk -F'\t' -v r="$1" '$6 !~ /^pantsd/ && ($5==r || index($5, r"/")==1) {split($6,c," "); n=c[1]; sub(/.*\//,"",n); print n" ("$1")"; exit}' "$TMP/procs"
+in_use_by() { # in_use_by <path>: a live process working inside it (pantsd aside), or an editor window open on it
+  awk -F'\t' -v r="$1" '$6 !~ /^pantsd/ && ($5==r || index($5, r"/")==1) {split($6,c," "); n=c[1]; sub(/.*\//,"",n); print n" ("$1")"; exit}' "$TMP/procs" |
+    grep . || awk -F'\t' -v r="$1" '$1==r || index($1, r"/")==1 {print $2; exit}' "$TMP/editors" 2>/dev/null
+}
+
+# Editors run from /, so their windows show only in their own state: "folder<TAB>editor" for each open window.
+editor_folders() {
+  local as=${MAC_TIDY_APPSUPPORT:-$HOME/Library/Application Support} e app f p q
+  : >"$TMP/editors"
+  for e in "Code:Visual Studio Code" "Code - Insiders:Visual Studio Code - Insiders" "Cursor:Cursor" "Windsurf:Windsurf" "VSCodium:VSCodium"; do
+    app=${e#*:}; grep -qF "/$app.app/Contents/MacOS/" "$TMP/procs" || continue
+    # backupWorkspaces lists each open window's folder or workspace file; older versions kept it in Backups/.
+    { jq '.backupWorkspaces // empty' "$as/${e%%:*}/User/globalStorage/storage.json" 2>/dev/null
+      cat "$as/${e%%:*}/Backups/workspaces.json" 2>/dev/null; } |
+      jq -r '.folders[]?.folderUri, .folderWorkspaceInfos[]?.folderUri, .folderURIWorkspaces[]?, .workspaces[]?.configURIPath, .rootURIWorkspaces[]?.configURIPath | strings' 2>/dev/null |
+      sed -n 's#^file://##p' | perl -pe 's/%([0-9A-Fa-f]{2})/chr hex $1/ge' | while IFS= read -r p; do
+        printf '%s\t%s\n' "${p%/}" "$app"
+        [ -d "$p" ] && printf '%s\t%s\n' "$(cd "$p" && pwd -P)" "$app"   # opened through a symlink
+        case $p in *.code-workspace) ;; *) continue ;; esac
+        grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$p" 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' | while IFS= read -r q; do
+          case $q in /*) ;; *) q="$(dirname "$p")/$q" ;; esac
+          q=$(cd "$q" 2>/dev/null && pwd) && printf '%s\t%s\n' "$q" "$app"
+        done
+      done >>"$TMP/editors"
+  done
+  # JetBrains IDEs mark the projects they have open in recentProjects.xml (Rider: recentSolutions.xml).
+  # The mark outlives a quit, so a stale one keeps a worktree: the safe side.
+  grep -qE '/Contents/MacOS/(idea|pycharm|goland|webstorm|rider|clion|datagrip|rubymine|phpstorm|rustrover|dataspell|aqua|studio)( |$)' "$TMP/procs" || return 0
+  find "$as/JetBrains" "$as/Google" -maxdepth 3 \( -path '*/options/recentProjects.xml' -o -path '*/options/recentSolutions.xml' \) -mtime -30 2>/dev/null | while IFS= read -r f; do
+    awk -v home="$HOME" '/<entry key="/{k=$0; sub(/.*<entry key="/, "", k); sub(/".*/, "", k); gsub(/\$USER_HOME\$/, home, k)
+        gsub(/&quot;/, "\"", k); gsub(/&apos;/, "\047", k); gsub(/&lt;/, "<", k); gsub(/&gt;/, ">", k); gsub(/&amp;/, "\\&", k)}
+      /opened="true"/ && k != "" {sub(/\/$/, "", k); print k "\tJetBrains IDE"; k=""}' "$f"
+  done >>"$TMP/editors"
 }
 
 unlanded_commits() { # commits on no remote whose change is not on the default branch either (rebase merges rewrite SHAs)
@@ -41,7 +72,8 @@ pr_list() { # pr_list <repo dir>: caches the author's PRs for the repo; non-zero
 
 tidy_worktrees() {
   local root repo prs wt branch head line state oid updated user gitdir mtime st extra
-    if ! grep -q "^$$"$'\t' "$TMP/cwd"; then keep "worktrees: could not read process folders (lsof), none removed"; return; fi
+  if ! grep -q "^$$"$'\t' "$TMP/cwd"; then keep "worktrees: could not read process folders (lsof), none removed"; return; fi
+  editor_folders
   for root in "${WORKTREE_ROOTS[@]+"${WORKTREE_ROOTS[@]}"}"; do
     for repo in "$root"/*/; do
       repo=${repo%/}

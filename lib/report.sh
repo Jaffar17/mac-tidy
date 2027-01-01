@@ -38,12 +38,12 @@ summary() { # prints the run and sends at most one notification
   log "$title: $n actions, ~${FREED_MB} MB freed, $(wc -l <"$TMP/flags" | tr -d ' ') flagged. Free memory now $(mem_free_pct)%."
   [ "$DRY" = 1 ] && return 0
   # A flag notifies again after FLAG_REPEAT_H, when things escalate (warning -> low memory), or when it grew by
-  # a quarter and at least 1 GB. flag-notified.tsv: name, time, level, MB.
+  # a quarter and at least FLAG_PROC_MB (1 GB on 16 GB). flag-notified.tsv: name, time, level, MB.
   local level=${LEVEL:-1} top
   touch "$STATE/flag-notified.tsv"
   while IFS=$'\t' read -r name mbs state _; do
-    if awk -F'\t' -v n="$name" -v now="$NOW" -v rep=$((FLAG_REPEAT_H * 3600)) -v lv="$level" -v mb="$mbs" '
-        $1==n {f=1; quiet = (now-$2 < rep) && (lv <= $3) && !(mb >= $4*1.25 && mb-$4 >= 1024)}
+    if awk -F'\t' -v n="$name" -v now="$NOW" -v rep=$((FLAG_REPEAT_H * 3600)) -v lv="$level" -v mb="$mbs" -v step="$FLAG_PROC_MB" '
+        $1==n {f=1; quiet = (now-$2 < rep) && (lv <= $3) && !(mb >= $4*1.25 && mb-$4 >= step)}
         END {exit (f && quiet) ? 1 : 0}' "$STATE/flag-notified.tsv"; then
       count=$((count + 1)); new+="${new:+, }$name"
       { awk -F'\t' -v n="$name" '$1!=n' "$STATE/flag-notified.tsv"; printf '%s\t%s\t%s\t%s\n' "$name" "$NOW" "$level" "$mbs"; } >"$STATE/flag-notified.tsv.new"

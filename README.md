@@ -26,7 +26,7 @@ The gate is optional. `install.sh` asks whether to add it, and keeps your answer
   - builds: Pants, Cargo, Gradle, Maven, Bazel, Buck2, sbt, `swift build`, `dotnet build`, `xcodebuild`, `mix compile`;
   - tests: `pytest`, `go test`, `cargo test`, `make …test`, `yarn`/`pnpm`/`npm test`, `jest`, `vitest`, `rspec`, `rails test`, `rake spec`, `mix test`, `phpunit`, `tox`, `nox`, `ctest`;
   - your own: set `GATE_EXTRA` to a regex of command names, e.g. `GATE_EXTRA='mytool|other-build'`.
-- **A heavy command runs straight away** if memory isn't tight and fewer than `GATE_MAX_JOBS` (2) heavy jobs are running. A job is a busy `pantsd`, a Docker build or run, a build (Cargo, Gradle, Maven, Bazel…) or a test runner. One running longer than `GATE_JOB_MAX_MIN` (60), such as a dev server or a `docker compose up` in a terminal, or a test watcher, stops counting, so it can't hold the queue. Each session's tests count once, however many workers they start.
+- **A heavy command runs straight away** if memory isn't tight and fewer than `GATE_MAX_JOBS` heavy jobs are running (one per 8 GB of RAM, at most a quarter of the CPUs: 2 on a 16 GB Mac). A job is a busy `pantsd`, a Docker build or run, a build (Cargo, Gradle, Maven, Bazel…) or a test runner. One running longer than `GATE_JOB_MAX_MIN` (60), such as a dev server or a `docker compose up` in a terminal, or a test watcher, stops counting, so it can't hold the queue. Each session's tests count once, however many workers they start.
 - **Otherwise it waits** in a first-come, first-served queue across all sessions, and starts as soon as there is room. The session shows the command as running a hook while it waits.
 - **After `GATE_WAIT_S` (25 min)** the session is told to keep waiting on its own: it runs `claude-gate.sh --wait`, which returns as soon as there is room, then reruns its command. It doesn't stop to ask you.
 - **Sessions never deadlock.** One heavy job may always run unless memory pressure is critical.
@@ -55,7 +55,7 @@ It measures each process's real memory footprint (compressed memory included, wh
 
 | What | Done automatically | Never touched |
 |---|---|---|
-| `pantsd` | idle ones stopped after `PANTSD_IDLE_MIN`; the longest idle beyond `PANTSD_MAX` (3) running at once | any daemon with a check running, a client attached or a request open (except in an emergency, below) |
+| `pantsd` | idle ones stopped after `PANTSD_IDLE_MIN`; the longest idle beyond `PANTSD_MAX` running at once (one per 5 GB of RAM: 3 on 16 GB) | any daemon with a check running, a client attached or a request open (except in an emergency, below) |
 | Detached build daemons (`DEV_DAEMONS`: Gradle, Kotlin, `dmypy`, Bazel…) | stopped once idle for `DAEMON_IDLE_MIN` and using at least `BG_CLEAN_MIN_MB`; at most `DAEMON_MAX` of each kind | anything with a live parent (an editor's language server, a terminal's dev server); `PROTECT_PROCESSES`; launchd jobs and macOS |
 | Other detached processes (a `nohup` job, a local server) | flagged with a `kill` command; stopped only with `BG_ORPHAN_ACTION=stop` | as above |
 | Apps (opt in: `APP_AUTO_QUIT=1`) | quit like ⌘Q when unused for `APP_QUIT_IDLE_H` hours, idle and large; an app with unsaved work asks first | anything used in the last `ACTIVE_WINDOW_MIN` minutes; `APP_NEVER_QUIT` (browsers, editors, terminals, chat, VMs, database tools…) |
@@ -66,7 +66,7 @@ It measures each process's real memory footprint (compressed memory included, wh
 Out of the box it only stops what restarts by itself (idle build daemons, exited testcontainers). Removing worktrees, quitting apps and stopping containers are off or only flagged until you turn them on.
 
 Known limits:
-- A worktree open in an editor counts as in use only if some process works inside it (a terminal, a build). Editors like VS Code run from `/`, so close the window before its PR has been merged for `PR_GRACE_H` hours.
+- A worktree counts as in use when a process works inside it (a terminal, a build), or when it is open in a running VS Code, Cursor, Windsurf, VSCodium or JetBrains IDE, read from their saved window state. Other editors (Zed, Sublime Text, Xcode) count only through such a process.
 - launchd runs mac-tidy without access to folders macOS protects (Documents, Desktop, iCloud Drive). Keep worktrees elsewhere, or mac-tidy leaves their Pants daemons and worktrees alone because it can't read them.
 
 ## Closing what it recommends
@@ -95,12 +95,12 @@ The session starts in `CLAUDE_CWD` (your home folder). The buttons are `mac-tidy
 **Warning zone.** It starts when any of these is true:
 - swap is past half your RAM and still rising under memory pressure;
 - swap is climbing fast;
-- free memory is at `FLAG_ACTIVE_FREE_PCT` (30%) or less.
+- free memory is at `FLAG_ACTIVE_FREE_PCT` (30%) or less while macOS reports memory pressure.
 
 In the zone, everything heavy is flagged, apps you are using included, with a notification naming the three heaviest. A flag repeats when things get worse, when an item grows by a quarter, or after `FLAG_REPEAT_H` hours. A low-memory run that can free nothing still tells you so.
 
 **Low-memory run.** It cleans up straight away, at any time of day, when either is true:
-- free memory is at or below `WATCH_FREE_PCT` (20%);
+- free memory is at or below `WATCH_FREE_PCT` (20%) while macOS reports memory pressure;
 - swap is over `WATCH_SWAP_GB` (3/8 of your RAM: 6 GB on a 16 GB Mac) and growing while macOS reports memory pressure.
 
 In a load test on a 16 GB Mac, free memory stayed at 33% while 5.6 GB more was held: macOS swapped instead. The swap trigger is the one that fired, about a minute after swap passed 6 GB.
@@ -109,7 +109,7 @@ In a load test on a 16 GB Mac, free memory stayed at 33% while 5.6 GB more was h
 - macOS reports critical memory pressure;
 - swap is past three quarters of RAM and climbing fast under pressure.
 
-Then mac-tidy runs at once, at most every 2 minutes, and stops `pantsd` beyond `PANTSD_MAX_EMERGENCY` (2), even mid-check. It stops recently used idle daemons first, then the newest busy ones, together with everything they started. The notification names the worktrees whose checks need a rerun. Set `EMERGENCY_STOP_BUSY=0` to turn emergency runs off.
+Then mac-tidy runs at once, at most every 2 minutes, and stops `pantsd` beyond `PANTSD_MAX_EMERGENCY` (2 on 16 GB), even mid-check. It stops recently used idle daemons first, then the newest busy ones, together with everything they started. The notification names the worktrees whose checks need a rerun. Set `EMERGENCY_STOP_BUSY=0` to turn emergency runs off.
 
 ## When it runs
 
@@ -117,7 +117,7 @@ launchd wakes it every minute; your settings decide what that minute does:
 
 - **Every minute:** note which app is in front and record swap; let the gate and the warning zone see the latest numbers.
 - **Every `WATCH_EVERY_MIN` (5):** sample CPU and memory; start a low-memory run or a warning if needed.
-- **Every `DAEMON_CHECK_EVERY_MIN` (5):** check dev daemons, so the ones parallel sessions start don't pile up between full runs. For `pantsd`: stop one unused `PANTSD_IDLE_MIN` (30) minutes, and keep at most `PANTSD_MAX` (3). For the other daemons in `DEV_DAEMONS` (Gradle, Kotlin, Bazel, nx, `dmypy`…): stop one idle `DAEMON_IDLE_MIN` (30) minutes, and keep at most `DAEMON_MAX` (3) of each kind. The limits stop the longest idle first and never one used in the last `PANTSD_CAP_MIN_IDLE` / `DAEMON_CAP_MIN_IDLE` (5) minutes. This is quiet: it is recorded only when it stopped something, and sends no notification. `0` turns it off, leaving these rules to the full runs.
+- **Every `DAEMON_CHECK_EVERY_MIN` (5):** check dev daemons, so the ones parallel sessions start don't pile up between full runs. For `pantsd`: stop one unused `PANTSD_IDLE_MIN` (30) minutes, and keep at most `PANTSD_MAX` (3 on 16 GB). For the other daemons in `DEV_DAEMONS` (Gradle, Kotlin, Bazel, nx, `dmypy`…): stop one idle `DAEMON_IDLE_MIN` (30) minutes, and keep at most `DAEMON_MAX` (3 on 16 GB) of each kind. The limits stop the longest idle first and never one used in the last `PANTSD_CAP_MIN_IDLE` / `DAEMON_CAP_MIN_IDLE` (5) minutes. This is quiet: it is recorded only when it stopped something, and sends no notification. `0` turns it off, leaving these rules to the full runs.
 - **Every `RUN_EVERY_MIN` (60) inside `RUN_WINDOW` (12:00–18:00) on `RUN_DAYS`:** a full run, worktrees included.
 - **At `DIGEST_AT` (18:05):** one summary notification for the day.
 
@@ -164,7 +164,7 @@ cd ~/mac-tidy
 
 To change your answer later, set `GATE=1` or `GATE=0` in `mac-tidy.conf` and run `install.sh` again. `./install.sh uninstall` removes the agent, the skill link, the gate and the notifier app; add `--purge` to delete the history, logs and settings backup too. `./install.sh status` shows what is installed.
 
-Tested on an Apple Silicon Mac with 16 GB, on current macOS. It should work on any Mac with bash 3.2 or later; tell us in an issue if it doesn't. Close with Claude opens Claude Code in a herdr tab, iTerm or Terminal (`CLAUDE_TERMINAL`).
+Nothing assumes a RAM size. Swap levels, size limits and daemon and job counts are shares of the Mac's RAM, so the same defaults suit 8 GB and 128 GB; the numbers in this README are for 16 GB, and `./mac-tidy.sh config` shows yours. Free memory % only counts alongside macOS's own memory pressure, which it judges for the machine. Anything you set in `mac-tidy.conf` wins. Tested on an Apple Silicon Mac with 16 GB, on current macOS. It should work on any Mac with bash 3.2 or later; tell us in an issue if it doesn't. Close with Claude opens Claude Code in a herdr tab, iTerm or Terminal (`CLAUDE_TERMINAL`).
 
 Needs:
 - macOS with its `/bin/bash` 3.2;

@@ -75,7 +75,11 @@ unset -f idle_s; . "$REPO/lib/activity.sh"
 WATCH_FREE_PCT=20 WATCH_SWAP_GB=6 WATCH_SWAP_GROWTH_MB=512
 mem_free_pct() { echo "$F"; }; mem_pressure() { echo "$P"; }; swap_used_mb() { echo "$SW"; }
 lowmem() { F=$1 P=$2 SW=$3; printf '%s %s\n%s %s\n' $((NOW - 240)) "$4" "$NOW" "$3" >"$STATE/swap.hist"; memory_low; } # free pressure swap swap_4min_ago
-ok "low at 15% free" 'lowmem 15 1 0 0'
+ok "low at 15% free under memory pressure" 'lowmem 15 2 0 0'
+ok "not low at 15% free without memory pressure (a small Mac at rest)" '! lowmem 15 1 0 0'
+ok "low at 10% free whatever the pressure reads" 'lowmem 10 1 0 0'
+ok "low at 18% free with swap past the line, whatever the pressure reads" 'lowmem 18 1 7000 7000'
+ok "an unreadable pressure level counts as normal, not as an error" 'F=10 P= SW=0; mem_pressure() { echo ""; }; memory_low; r=$?; mem_pressure() { echo "$P"; }; [ $r = 0 ]'
 ok "not low at 33% free, normal pressure, no swap" '! lowmem 33 1 0 0'
 ok "low at 33% free with swap climbing to 14 GB under warn pressure (the 30 Dec freeze)" 'lowmem 33 2 14692 13000'
 ok "not low with 14 GB swap that is flat (macOS returns swap slowly)" '! lowmem 33 2 14692 14600'
@@ -89,7 +93,8 @@ ok "warn on a fast swap climb below 8 GB" 'zone 40 2 5000 4000'
 ok "no warning at 45% free, 2 GB flat swap" '! zone 45 2 2000 2000'
 ok "no warning at 9 GB swap that is flat (swap drains slowly after a spike)" '! zone 35 2 9200 9200'
 ok "no warning at 9 GB swap rising without memory pressure" '! zone 35 1 9300 9200'
-ok "warn at 30% free" 'zone 30 1 0 0'
+ok "warn at 30% free under memory pressure" 'zone 30 2 0 0'
+ok "no warning at 30% free without memory pressure" '! zone 30 1 0 0'
 FLAG_SWAP_GB=""; ram_mb() { echo 16384; }
 ok "default swap line is half of RAM" '[ "$(flag_swap_mb)" = 8192 ]'
 
