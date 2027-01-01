@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Settings, logging, locking and the process snapshot shared by every step.
 
+MAC_TIDY_VERSION=0.1.0
+
 # ---------- Defaults (mac-tidy.conf overrides any of them) ----------
 # Schedule. launchd wakes mac-tidy every minute; these decide what it does.
 RUN_EVERY_MIN=60              # full run cadence inside the window

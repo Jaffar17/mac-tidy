@@ -8,6 +8,7 @@
 #   mac-tidy.sh log [N|-f]        the last N runs in detail, or follow the log
 #   mac-tidy.sh report [--no-open]  HTML dashboard of the last 30 days
 #   mac-tidy.sh config            every setting and its current value
+#   mac-tidy.sh version           the installed version
 #   mac-tidy.sh close [n...|all|--claude|--copy]  what to close and the command for each; run, copy or hand to Claude
 # Settings: mac-tidy.conf beside this script (see mac-tidy.conf.example; defaults in lib/core.sh).
 set -uo pipefail
@@ -119,6 +120,7 @@ tick() {
 }
 
 show_config() {
+  printf '%-24s %s\n' "version" "$MAC_TIDY_VERSION"
   printf '%-24s %s\n' "this Mac" "$((RAM_MB / 1024)) GB RAM, $(sysctl -n hw.ncpu) CPUs (read from macOS; limits left unset scale with them)"
   local v
   for v in RUN_EVERY_MIN RUN_WINDOW RUN_DAYS WATCH_EVERY_MIN WATCH_FREE_PCT WATCH_SWAP_GB WATCH_SWAP_GROWTH_MB WATCH_COOLDOWN_MIN DIGEST_AT \
@@ -152,8 +154,9 @@ case $MODE in
   log) show_log "${ARGS[0]:-10}" ;;
   report) report "${ARGS[0]:-}" ;;
   config) show_config ;;
+  version | --version | -v) echo "mac-tidy $MAC_TIDY_VERSION" ;;
   close) close_cmd "${ARGS[@]+"${ARGS[@]}"}" ;;
   claude-open) claude_open "${ARGS[@]+"${ARGS[@]}"}" ;;
   test-notify) DRY=0; notify "mac-tidy test" "Notifications work. Click to open the report."; sleep 5; echo "notification: $(cat "$NOTIFY_DIR/status" 2>/dev/null || echo "no answer yet (allow mac-tidy in the prompt, then rerun)")" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [ "$MODE" = help ] || exit 1 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; [ "$MODE" = help ] || exit 1 ;;
 esac
