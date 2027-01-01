@@ -146,7 +146,7 @@ If notifications are turned off, mac-tidy logs that and still shows each one thr
 ./mac-tidy.sh close            # what to close now, with commands
 ```
 
-Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, mac-tidy never uses more than about 3 MB of disk.
+Every run appends one JSON record (1–2 KB) to `~/Library/Logs/mac-tidy/runs.jsonl`, kept for `HISTORY_DAYS` (90). `stats`, `log`, `report` and the daily digest are built from it. `~/Library/Logs/mac-tidy/mac-tidy.log` has the line-by-line log, including the gate's decisions, capped at 1 MB plus one older copy. All in, it stays at a few MB of disk: about 1 MB of history a month on a busy Mac, plus the 2 MB log cap.
 
 ## Install
 
@@ -175,7 +175,7 @@ Needs:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh` and `bash tests/activity_test.sh` before a PR.
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: never trade safety for more freed memory, keep it bash 3.2, and show a `dry-run` in every PR. Run `bash tests/schedule_test.sh`, `bash tests/activity_test.sh` and `bash tests/safety_test.sh` before a PR.
 
 ## License
 
