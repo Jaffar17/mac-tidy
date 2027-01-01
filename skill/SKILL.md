@@ -30,7 +30,7 @@ What it never does, so don't work around it: stop anything used in the last `ACT
 
 ## When the gate holds a command
 
-mac-tidy's Claude Code gate (`claude-gate.sh`, a `PreToolUse` hook) makes heavy commands (Docker, Pants checks, tests) wait in a queue shared by all sessions until the Mac has room. If a command comes back with "mac-tidy: this needs memory the Mac does not have yet", do not stop or ask the user and do not work around it:
+mac-tidy's Claude Code gate (`claude-gate.sh`, a `PreToolUse` hook) makes heavy commands (containers, builds, tests) wait in a queue shared by all sessions until the Mac has room. If a command comes back with "mac-tidy: this needs memory the Mac does not have yet", do not stop or ask the user and do not work around it:
 
 ```sh
 bash "$(dirname "$(readlink ~/.claude/skills/mac-tidy)")/claude-gate.sh" --wait   # returns as soon as there is room

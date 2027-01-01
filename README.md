@@ -18,14 +18,15 @@ It never touches work in progress unless the Mac is about to stall, and it never
 
 ### The gate: sessions wait for room
 
-`install.sh` adds a `PreToolUse` hook (`claude-gate.sh`) to `~/.claude/settings.json`. Claude Code runs it before every shell command in every session, including herdr workers and other background sessions.
+The gate is optional. `install.sh` asks whether to add it, and keeps your answer as `GATE=1` or `GATE=0` in `mac-tidy.conf`. It adds a `PreToolUse` hook (`claude-gate.sh`) to `~/.claude/settings.json`. Claude Code runs it before every shell command in every session, including herdr workers and other background sessions.
 
 - **Light commands pass straight away**, in well under a second: `git`, `ls`, `docker ps`, `gh` and the like.
 - **Heavy commands check for room:**
-  - Docker: `docker run`, `build`, `compose up`, `colima start`, nerdctl, podman;
-  - Pants: `pants test`, `check`, `lint`, `fmt`, `package`;
-  - tests: `pytest`, `go test`, `make …test`, `yarn test`, `pnpm … test:unit`, `vitest`, `jest`.
-- **A heavy command runs straight away** if memory isn't tight and fewer than `GATE_MAX_JOBS` (2) heavy jobs are running. A job is a busy `pantsd`, a Docker build or run, or a test runner. Each session's tests count once, however many workers they start.
+  - containers: `docker run`, `build`, `compose up`, `colima start`, nerdctl, podman;
+  - builds: Pants, Cargo, Gradle, Maven, Bazel, Buck2, sbt, `swift build`, `dotnet build`, `xcodebuild`, `mix compile`;
+  - tests: `pytest`, `go test`, `cargo test`, `make …test`, `yarn`/`pnpm`/`npm test`, `jest`, `vitest`, `rspec`, `rails test`, `rake spec`, `mix test`, `phpunit`, `tox`, `nox`, `ctest`;
+  - your own: set `GATE_EXTRA` to a regex of command names, e.g. `GATE_EXTRA='mytool|other-build'`.
+- **A heavy command runs straight away** if memory isn't tight and fewer than `GATE_MAX_JOBS` (2) heavy jobs are running. A job is a busy `pantsd`, a Docker build or run, a build (Cargo, Gradle, Maven, Bazel…) or a test runner. Each session's tests count once, however many workers they start.
 - **Otherwise it waits** in a first-come, first-served queue across all sessions, and starts as soon as there is room. The session shows the command as running a hook while it waits.
 - **After `GATE_WAIT_S` (25 min)** the session is told to keep waiting on its own: it runs `claude-gate.sh --wait`, which returns as soon as there is room, then reruns its command. It doesn't stop to ask you.
 - **Sessions never deadlock.** One heavy job may always run unless memory pressure is critical.
@@ -96,7 +97,9 @@ In the zone, everything heavy is flagged, apps you are using included, with a no
 
 **Low-memory run.** It cleans up straight away, at any time of day, when either is true:
 - free memory is at or below `WATCH_FREE_PCT` (20%);
-- swap is over `WATCH_SWAP_GB` (6 GB) and growing while macOS reports memory pressure.
+- swap is over `WATCH_SWAP_GB` (3/8 of your RAM: 6 GB on a 16 GB Mac) and growing while macOS reports memory pressure.
+
+In a load test on a 16 GB Mac, free memory stayed at 33% while 5.6 GB more was held: macOS swapped instead. The swap trigger is the one that fired, about a minute after swap passed 6 GB.
 
 **Emergency.** The Mac is about to stall when either is true:
 - macOS reports critical memory pressure;
@@ -153,9 +156,11 @@ cd ~/mac-tidy
 `install.sh` does three things:
 - loads one launchd agent, `local.mac-tidy`;
 - links `skill/` to `~/.claude/skills/mac-tidy`;
-- adds the Claude Code gate to `~/.claude/settings.json`, leaving your other hooks untouched and keeping a backup of the original as `settings.json.mac-tidy.bak`.
+- asks whether to add the Claude Code gate. If you say yes, it adds the hook to `~/.claude/settings.json`, leaving your other hooks untouched and keeping a backup of the original as `settings.json.mac-tidy.bak`.
 
-To leave the gate out, set `GATE=0` in `mac-tidy.conf` and run `install.sh` again. `./install.sh uninstall` reverses everything, and `./install.sh status` shows what is installed.
+To change your answer later, set `GATE=1` or `GATE=0` in `mac-tidy.conf` and run `install.sh` again. `./install.sh uninstall` reverses everything, and `./install.sh status` shows what is installed.
+
+Tested on an Apple Silicon Mac with 16 GB, on current macOS. It should work on any Mac with bash 3.2 or later; tell us in an issue if it doesn't. Close with Claude opens Claude Code in a herdr tab, iTerm or Terminal (`CLAUDE_TERMINAL`).
 
 Needs:
 - macOS with its `/bin/bash` 3.2;

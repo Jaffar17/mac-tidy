@@ -22,7 +22,7 @@ claude_gate() { # claude_gate add|remove
     | if (.hooks.PreToolUse | length) == 0 then del(.hooks.PreToolUse) else . end' "$CLAUDE_SETTINGS" >"$tmp" &&
     { [ -e "$CLAUDE_SETTINGS.mac-tidy.bak" ] || cp -p "$CLAUDE_SETTINGS" "$CLAUDE_SETTINGS.mac-tidy.bak"; } &&
     cat "$tmp" >"$CLAUDE_SETTINGS" && rm -f "$tmp" || { rm -f "$tmp"; echo "error: could not update $CLAUDE_SETTINGS" >&2; return 1; }
-  [ "$1" = add ] && echo "Claude Code gate on (sessions wait for memory before Docker, Pants or tests)" || echo "Claude Code gate off"
+  [ "$1" = add ] && echo "Claude Code gate on (sessions wait for memory before containers, builds and tests)" || echo "Claude Code gate off"
 }
 
 install() {
@@ -59,7 +59,17 @@ install() {
     [ -e "$SKILL" ] || [ -L "$SKILL" ] && { echo "error: $SKILL exists and is not this repo's skill; move it first" >&2; exit 1; }
     ln -s "$REPO/skill" "$SKILL"; echo "linked ${SKILL#"$HOME"/}"
   fi
-  local gate; gate=$(set +eu; . "$REPO/lib/core.sh" >/dev/null 2>&1; echo "${GATE:-1}")
+  # The gate edits ~/.claude/settings.json, so it is opt-in: ask once and keep the answer in mac-tidy.conf.
+  local conf=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf} ans=""
+  if ! grep -qE '^GATE=' "$conf" 2>/dev/null && grep -q 'claude-gate.sh' "$HOME/.claude/settings.json" 2>/dev/null; then
+    echo "GATE=1" >>"$conf"; echo "kept the Claude Code gate you already had (GATE=1 in mac-tidy.conf)"
+  elif ! grep -qE '^GATE=' "$conf" 2>/dev/null && [ -d "$HOME/.claude" ] && [ -t 0 ]; then
+    printf '%s\n%s [y/N] ' "Add the Claude Code gate? Before heavy commands (Docker, builds, tests), your Claude Code sessions wait until there is memory." \
+      "It adds a hook to ~/.claude/settings.json (backed up first)."
+    read -r ans || ans=""
+    case $ans in [yY]*) echo "GATE=1" >>"$conf" ;; *) echo "GATE=0" >>"$conf" ;; esac
+  fi
+  local gate; gate=$(set +eu; . "$REPO/lib/core.sh" >/dev/null 2>&1; echo "${GATE:-0}")
   if [ "$gate" = 0 ]; then claude_gate remove; else claude_gate add; fi
   [ "$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null)" = "$(git -C "$REPO" rev-parse --git-dir 2>/dev/null)" ] ||
     echo "note: installed from a git worktree ($REPO); re-run install.sh from the main checkout once it is merged"

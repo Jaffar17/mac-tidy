@@ -9,7 +9,7 @@ RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
 WATCH_EVERY_MIN=5             # how often memory and activity are sampled
 WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
 # macOS counts memory it can swap out as free, so "free %" can read 30%+ while the Mac thrashes. Swap is the real alarm.
-WATCH_SWAP_GB=6               # with memory pressure at warn or worse, this much swap in use...
+WATCH_SWAP_GB=""              # with memory pressure at warn or worse, this much swap in use (empty = 3/8 of RAM: 6 GB on 16 GB)...
 WATCH_SWAP_GROWTH_MB=512      # ...and still growing this much between samples starts a low-memory run
                               # (macOS gives swap back slowly, so a high but flat level alone isn't an emergency)
 WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
@@ -69,14 +69,17 @@ TESTCONTAINER_EXITED_H=24
 TESTCONTAINER_RUNNING_H=6
 DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
 # Claude Code gate (claude-gate.sh, a PreToolUse hook): sessions wait for room before Docker, Pants or test work.
-GATE=1
+GATE=0                        # 1 = the Claude Code gate: sessions wait for memory before heavy commands (install.sh asks)
 CLAUDE_TERMINAL=auto          # where "Close with Claude" opens Claude: auto (herdr, else iTerm, else Terminal), herdr, iterm, terminal, none (copy the prompt)
 CLAUDE_CWD="$HOME"            # the folder that Claude session starts in
 GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless memory pressure is critical
 GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
 GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
+# Calls that only print or stop something, removed before matching: ./gradlew --stop frees memory.
+GATE_LIGHT='(gradlew?|mvnw?|sbt|tox|nox|xcodebuild|rspec|phpunit|ctest|cargo|bazel|bazelisk|swift|dotnet)[[:space:]]+(-v|-h|--version|-version|--help|--stop|--status|-list)([[:space:]]|$)'
+GATE_EXTRA=''                  # more heavy programs for the gate, as a regex of command names: 'mytool|other-build'
 GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
-GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest)([[:space:]]|$|[;&|)\'"])'
+GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|bundle[[:space:]]+exec[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest|cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|run|check|clippy|bench|nextest)|gradlew?|mvnw?|(bazel|bazelisk)[[:space:]]+(build|test|run|coverage)|buck2[[:space:]]+(build|test|run)|sbt|rspec|(rake|rails)[[:space:]]+(test|spec)[A-Za-z0-9_:.-]*|swift[[:space:]]+(build|test)|dotnet[[:space:]]+(build|test|run)|xcodebuild|mix[[:space:]]+(test|compile)|phpunit|tox|nox|ctest)([[:space:]]|$|[;&|)\'"])'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
 COLIMA_CPU=""                 # set both to enforce a Colima cap
 COLIMA_MEMORY=""              # GiB
@@ -96,12 +99,20 @@ DISPOSABLE_IGNORED="node_modules .pants.d dist build .venv venv __pycache__ .myp
 CONF=${MAC_TIDY_CONF:-$REPO/mac-tidy.conf}
 # shellcheck source=/dev/null
 [ -f "$CONF" ] && . "$CONF"
+if [ -n "$GATE_EXTRA" ]; then
+  _gh=${GATE_HEAVY/|ctest)(/|ctest|$GATE_EXTRA)(}
+  grep -qE "$_gh" </dev/null 2>/dev/null
+  if [ $? -eq 2 ]; then
+    [ -t 2 ] && echo "mac-tidy: GATE_EXTRA is not a valid regex, ignoring it: $GATE_EXTRA" >&2
+    GATE_EXTRA=""
+  else GATE_HEAVY=$_gh; fi
+fi
 # Names from the first version.
 [ -n "${GUARD_FREE_PCT:-}" ] && WATCH_FREE_PCT=$GUARD_FREE_PCT
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
   _n=${v%%:*}
   case ${!_n} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
@@ -109,6 +120,7 @@ for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GB:6 WATCH_SWAP_GROWTH_MB
   esac
 done
 case $DAEMON_CHECK_EVERY_MIN in '' | *[!0-9]*) DAEMON_CHECK_EVERY_MIN=5 ;; esac
+case $WATCH_SWAP_GB in *[!0-9]* | 0) WATCH_SWAP_GB="" ;; esac
 case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=2 ;; esac
 [ "$GATE_WAIT_S" -gt 1700 ] && GATE_WAIT_S=1700   # the hook is given 1800 s
 
@@ -230,6 +242,14 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
 ram_mb() { echo $(($(sysctl -n hw.memsize) / 1048576)); }
+without_heredocs() { # a command without its heredoc bodies, which are text, not commands
+  awk -v q="'" '
+    inh { t=$0; sub(/^\t+/, "", t); if (t == term) inh=0; next }
+    { print; l=$0; gsub(/<<</, "", l)
+      if (match(l, "<<-?[ \t]*[\"" q "]?[A-Za-z_][A-Za-z0-9_]*")) {
+        term=substr(l, RSTART, RLENGTH); sub(/^<<-?[ \t]*/, "", term); gsub("[\"" q "]", "", term); inh=1 } }'
+}
+watch_swap_mb() { if [ -n "$WATCH_SWAP_GB" ]; then echo $((WATCH_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 8)); fi; }
 emergency_swap_mb() { if [ -n "$EMERGENCY_SWAP_GB" ]; then echo $((EMERGENCY_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 4)); fi; }
 flag_swap_mb() { if [ -n "$FLAG_SWAP_GB" ]; then echo $((FLAG_SWAP_GB * 1024)); else echo $(($(ram_mb) / 2)); fi; }
 swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v); printf "%d\n", v} END{if (!NR) print 0}'; }

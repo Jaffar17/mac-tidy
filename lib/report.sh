@@ -228,6 +228,7 @@ claude_open() {
     claude_prompt "$d/with.tsv" "$d/without.tsv"
     echo
     echo "This list is from mac-tidy's run at ${run:-its latest run}; check that each thing is still running before you act."
+    echo "The sizes are real memory footprint, including memory macOS has compressed or swapped out; ps RSS and Activity Monitor's Real Memory show less for the same process, so don't judge a process small by them."
   } >"$d/prompt.txt"
   open_claude "$d/prompt.txt"
 }
