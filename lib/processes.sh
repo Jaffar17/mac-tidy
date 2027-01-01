@@ -118,6 +118,7 @@ classify_background() {
           main=t; break
         }
         if (b !~ /^(java|python[0-9.]*|node)$/) main=""
+        if (main ~ /\/nx\/src\/daemon\// && "nx-daemon" ~ dev) {kind="daemon"; dn="nx-daemon"; main=""}   # runs as start.js
         if (main!="") { m=split(main, q, /[.\/]/); last=q[m]; if (m>1 && last ~ /^(js|py|jar)$/) last=q[m-1]; if (last ~ dev) {kind="daemon"; dn=last} }
       }
       c=substr($6, 1, 60); gsub(/\|/, " ", c); print $1"|"$4"|"kind"|"b"|"c"|"dn
