@@ -119,6 +119,7 @@ tick() {
 }
 
 show_config() {
+  printf '%-24s %s\n' "this Mac" "$((RAM_MB / 1024)) GB RAM, $(sysctl -n hw.ncpu) CPUs (read from macOS; limits left unset scale with them)"
   local v
   for v in RUN_EVERY_MIN RUN_WINDOW RUN_DAYS WATCH_EVERY_MIN WATCH_FREE_PCT WATCH_SWAP_GB WATCH_SWAP_GROWTH_MB WATCH_COOLDOWN_MIN DIGEST_AT \
     STEP_PROCESSES STEP_CONTAINERS STEP_WORKTREES ACTIVE_WINDOW_MIN IDLE_CPU_PCT \
