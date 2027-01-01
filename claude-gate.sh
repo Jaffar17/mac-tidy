@@ -35,8 +35,10 @@ mkdir -p "$HELD" "$QUEUE" || exit 0
 # Real heavy jobs: busy pantsd (one with children), Docker builds/runs, test runners. A runner under pantsd or
 # under another runner is part of that job. Shell wrappers (Claude runs commands as zsh -c '...') are ignored.
 real_jobs() {
-  { if [ -n "${MAC_TIDY_GATE_PS:-}" ]; then cat "$MAC_TIDY_GATE_PS"; else ps -axo pid=,ppid=,command=; fi; } | GATE_EXTRA="$GATE_EXTRA" awk '
+  { if [ -n "${MAC_TIDY_GATE_PS:-}" ]; then cat "$MAC_TIDY_GATE_PS"; else ps -axo pid=,ppid=,etime=,command=; fi; } | GATE_EXTRA="$GATE_EXTRA" awk -v maxs=$((GATE_JOB_MAX_MIN * 60)) '
     BEGIN { extra = ENVIRON["GATE_EXTRA"] }
+    function secs(t,  d, a, n) { d=0; if (t ~ /-/) { d=t; sub(/-.*/, "", d); sub(/^[^-]*-/, "", t) } n=split(t, a, ":")
+      return d*86400 + (n==3 ? a[1]*3600+a[2]*60+a[3] : a[1]*60+a[2]) }
     function wrapper(c) { return c ~ /^(\/bin\/|\/usr\/bin\/)?(zsh|bash|sh) (-[a-z]+ )*-c / }
     function runner(c) {
       return c ~ /(^|\/)(pytest|py\.test)( |$)/ || c ~ /(^|\/)python[0-9.]*( -[^ ]+)* (-m pytest|[^ ]*\/(pytest|py\.test))( |$)/ ||
@@ -51,14 +53,17 @@ real_jobs() {
       for (i = 0; i < 12 && q > 1; i++) { if (cmd[q] ~ /^pantsd \[/ || (!wrapper(cmd[q]) && runner(cmd[q]))) return 1; q = par[q] }
       return 0
     }
-    { pid=$1; ppid=$2; $1=$2=""; sub(/^ +/, ""); cmd[pid]=$0; par[pid]=ppid }
+    # Runners older than GATE_JOB_MAX_MIN (a dev server, docker compose up in a terminal, a watcher) stop counting.
+    { pid=$1; ppid=$2; old[pid]=0
+      if ($3 ~ /^([0-9]+-)?[0-9]+(:[0-9]+)+$/) { old[pid]=(secs($3) > maxs); $3="" }
+      $1=$2=""; sub(/^ +/, ""); cmd[pid]=$0; par[pid]=ppid }
     END {
       for (p in cmd) if (cmd[p] ~ /^pantsd \[/) pd[p]=1
       for (p in cmd) {
         c = cmd[p]
         if (p in pd || wrapper(c)) continue
         if (par[p] in pd && !(par[p] in seen)) { seen[par[p]]=1; print par[p] " " substr(cmd[par[p]], 1, 90) }
-        else if (runner(c) && !under(p)) print p " " substr(c, 1, 90)
+        else if (runner(c) && !under(p) && !old[p] && c !~ / --watch(All)?( |=|$)/ && !(c ~ /vitest/ && c ~ / (-w|watch|dev)( |$)/)) print p " " substr(c, 1, 90)
       }
     }' | sort -u -k1,1
 }
@@ -86,7 +91,9 @@ ahead() {
   local t n=0
   for t in "$QUEUE"/*; do
     [ -f "$t" ] && [ "$t" != "$TICKET" ] || continue
-    kill -0 "${t##*.}" 2>/dev/null || { rm -f "$t"; continue; }
+    # Dead hooks, reused pids and tickets older than any wait are left over from a crash or reboot.
+    if ! kill -0 "${t##*.}" 2>/dev/null || ! ps -o command= -p "${t##*.}" 2>/dev/null | grep -q claude-gate ||
+      [ $(( NOW - $(stat -f %m "$t" 2>/dev/null || echo "$NOW") )) -gt 1920 ]; then rm -f "$t"; continue; fi   # past the hook's 1800 s timeout
     [[ $(basename "$t") < $(basename "$TICKET") ]] && n=$((n + 1))
   done
   echo "$n"
@@ -96,8 +103,7 @@ lock() {
   local i holder
   for i in 1 2 3 4 5 6 7 8 9 10; do
     mkdir "$LOCKD" 2>/dev/null && { echo $$ >"$LOCKD/pid"; return 0; }
-    holder=$(cat "$LOCKD/pid" 2>/dev/null)
-    [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null && rm -rf "$LOCKD"
+    lock_stale "$LOCKD" 20 claude-gate && rm -rf "$LOCKD"
     sleep 0.3
   done
   return 1
@@ -112,7 +118,7 @@ tight_reason() {
   fi
 }
 
-waited=0 jobs="" reason="" n=0 a=0
+START=$NOW waited=0 jobs="" reason="" n=0 a=0
 while :; do
   if lock; then
     real=$(real_jobs); nr=$(grep -c . <<<"$real")
@@ -132,7 +138,7 @@ while :; do
     unlock
   fi
   [ "$waited" -ge "$GATE_WAIT_S" ] && break
-  sleep 10; waited=$((waited + 10)); NOW=$(date +%s)
+  sleep 10; NOW=$(date +%s); waited=$((NOW - START))
 done
 
 why=${reason:-"$n heavy jobs are already running (limit $GATE_MAX_JOBS)"}
@@ -143,6 +149,7 @@ log "a Claude session is still waiting after $((waited / 60)) min (${why}): ${cm
   echo "mac-tidy: this needs memory the Mac does not have yet: $why."
   [ -n "$jobs" ] && { echo "Running:"; sed 's/^/  /' <<<"$jobs" | head -6; }
   echo "Keep going on your own; do not stop or ask the user. Run: bash \"$REPO/claude-gate.sh\" --wait"
+  echo "Give that command the Bash tool's longest timeout (600000 ms): it can wait up to $((GATE_RETRY_WAIT_S / 60)) minutes, longer than the default 2."
   echo "It returns as soon as there is room (it waits in the queue). Then rerun the same command. Repeat if it says there is still no room."
   echo "Do not work around this check: it lets parallel sessions take turns instead of running the Mac out of memory."
 } >&2

@@ -7,6 +7,7 @@ RUN_EVERY_MIN=60            # a full run this often...
 RUN_WINDOW="12:00-18:00"    # ...inside this window (may cross midnight, "" = all day)
 RUN_DAYS="Mon-Sun"          # e.g. Mon-Fri, or Mon,Wed,Fri
 WATCH_EVERY_MIN=5           # how often memory and activity are checked (cheap)
+# Sizes and counts commented out here scale with the Mac's RAM (values shown are for 16 GB); set one to fix it.
 WATCH_FREE_PCT=20           # at or below this % free memory, tidy right away, any time of day
 # WATCH_SWAP_GB=6           # or when swap is over this, still growing (WATCH_SWAP_GROWTH_MB, 512 between checks); default 3/8 of RAM
                             # and macOS reports memory pressure
@@ -24,20 +25,20 @@ ACTIVE_WINDOW_MIN=30        # an app you used this recently is never touched
 IDLE_CPU_PCT=1              # below this average CPU between checks counts as idle
 
 # ---- Processes and apps ----
-BG_CLEAN_MIN_MB=300         # detached processes at least this big...
+# BG_CLEAN_MIN_MB=327       # detached processes at least this big (default 1/50 of RAM)...
 BG_IDLE_MIN=60              # ...idle this long (detached processes other than dev daemons)
 BG_ORPHAN_ACTION=flag       # flag | stop: any other detached process (nohup job, local server)
 APP_AUTO_QUIT=0             # 1 = quit apps you haven't used (like ⌘Q: unsaved work makes the app ask, nothing is lost)
 APP_QUIT_IDLE_H=4           # not used for this many hours
-APP_QUIT_MIN_MB=500         # and using at least this much
+# APP_QUIT_MIN_MB=512       # and using at least this much (default 1/32 of RAM)
 # APP_NEVER_QUIT='Finder|Terminal|Slack|...'   # regex of app names; see lib/core.sh for the default list
-FLAG_APP_MB=2048            # tell you about an app (all its processes) above this
-FLAG_PROC_MB=1024           # or one process above this
+# FLAG_APP_MB=2048          # tell you about an app (all its processes) above this (default 1/8 of RAM)
+# FLAG_PROC_MB=1024         # or one process above this (default 1/16 of RAM)
 # Warning zone: heavy things are flagged, apps in use and VMs/Spotlight included, with a notification
-FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this %,
+FLAG_ACTIVE_FREE_PCT=30     # when free memory is at or below this % under memory pressure,
 # FLAG_SWAP_GB=8            # or swap passes this (default: half your RAM),
                             # or swap climbs fast under memory pressure
-PANTSD_MAX=3                # most Pants daemons running at once (each holds 2-5 GB); the longest idle go first,
+# PANTSD_MAX=3              # most Pants daemons running at once (each holds 2-5 GB; default one per 5 GB of RAM); the longest idle go first,
                             # never one used in the last PANTSD_CAP_MIN_IDLE (5) minutes
 # PANTSD_IDLE_MIN=30        # stop a Pants daemon unused this many minutes
 # PANTSD_CAP_MIN_IDLE=5     # PANTSD_MAX never stops one used in the last this many minutes
@@ -63,7 +64,7 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"   # while such a lock exists, no container
 # COLIMA_MEMORY=6           # GiB
 
 # ---- Worktrees ----
-WORKTREE_ROOTS=("$HOME/code")   # folders whose repos' worktrees may be removed once their PR is done
+WORKTREE_ROOTS=()                # folders whose repos' worktrees may be removed once their PR is done, e.g. ("$HOME/code"); empty = off
 PR_GRACE_H=24
 
 # Close with Claude (report buttons and mac-tidy.sh close --claude):
@@ -72,6 +73,7 @@ PR_GRACE_H=24
 
 # Claude Code gate: sessions wait for memory before containers, builds and tests (a hook in ~/.claude/settings.json).
 # GATE=0                  # install.sh asks and writes your answer here; change it, then re-run install.sh
+# GATE_JOB_MAX_MIN=60     # a test run or build running longer than this (a dev server, an attached compose up) stops counting
 # GATE_EXTRA=''           # more heavy programs, as a regex of command names: 'mytool|other-build'
 # GATE_MAX_JOBS=2         # heavy jobs at once; one may always run unless memory pressure is critical
 # GATE_WAIT_S=1500        # how long a command waits in the queue before the session is told to keep waiting itself

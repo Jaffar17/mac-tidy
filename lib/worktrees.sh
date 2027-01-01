@@ -1,15 +1,50 @@
 # shellcheck shell=bash
 # Git worktrees whose PR is merged or closed. Keeps anything with work in it.
 
-in_use_by() { # in_use_by <path>: prints "command (pid)" of a live process working inside it, pantsd aside
-  awk -F'\t' -v r="$1" '$6 !~ /^pantsd/ && ($5==r || index($5, r"/")==1) {split($6,c," "); n=c[1]; sub(/.*\//,"",n); print n" ("$1")"; exit}' "$TMP/procs"
+in_use_by() { # in_use_by <path>: a live process working inside it (pantsd aside), or an editor window open on it
+  awk -F'\t' -v r="$1" '$6 !~ /^pantsd/ && ($5==r || index($5, r"/")==1) {split($6,c," "); n=c[1]; sub(/.*\//,"",n); print n" ("$1")"; exit}' "$TMP/procs" |
+    grep . || awk -F'\t' -v r="$1" '$1==r || index($1, r"/")==1 {print $2; exit}' "$TMP/editors" 2>/dev/null
+}
+
+# Editors run from /, so their windows show only in their own state: "folder<TAB>editor" for each open window.
+editor_folders() {
+  local as=${MAC_TIDY_APPSUPPORT:-$HOME/Library/Application Support} e app f p q
+  : >"$TMP/editors"
+  for e in "Code:Visual Studio Code" "Code - Insiders:Visual Studio Code - Insiders" "Cursor:Cursor" "Windsurf:Windsurf" "VSCodium:VSCodium"; do
+    app=${e#*:}; grep -qF "/$app.app/Contents/MacOS/" "$TMP/procs" || continue
+    # backupWorkspaces lists each open window's folder or workspace file; older versions kept it in Backups/.
+    { jq '.backupWorkspaces // empty' "$as/${e%%:*}/User/globalStorage/storage.json" 2>/dev/null
+      cat "$as/${e%%:*}/Backups/workspaces.json" 2>/dev/null; } |
+      jq -r '.folders[]?.folderUri, .folderWorkspaceInfos[]?.folderUri, .folderURIWorkspaces[]?, .workspaces[]?.configURIPath, .rootURIWorkspaces[]?.configURIPath | strings' 2>/dev/null |
+      sed -n 's#^file://##p' | perl -pe 's/%([0-9A-Fa-f]{2})/chr hex $1/ge' | while IFS= read -r p; do
+        printf '%s\t%s\n' "${p%/}" "$app"
+        [ -d "$p" ] && printf '%s\t%s\n' "$(cd "$p" && pwd -P)" "$app"   # opened through a symlink
+        case $p in *.code-workspace) ;; *) continue ;; esac
+        grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$p" 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' | while IFS= read -r q; do
+          case $q in /*) ;; *) q="$(dirname "$p")/$q" ;; esac
+          q=$(cd "$q" 2>/dev/null && pwd) && printf '%s\t%s\n' "$q" "$app"
+        done
+      done >>"$TMP/editors"
+  done
+  # JetBrains IDEs mark the projects they have open in recentProjects.xml (Rider: recentSolutions.xml).
+  # The mark outlives a quit, so a stale one keeps a worktree: the safe side.
+  grep -qE '/Contents/MacOS/(idea|pycharm|goland|webstorm|rider|clion|datagrip|rubymine|phpstorm|rustrover|dataspell|aqua|studio)( |$)' "$TMP/procs" || return 0
+  find "$as/JetBrains" "$as/Google" -maxdepth 3 \( -path '*/options/recentProjects.xml' -o -path '*/options/recentSolutions.xml' \) -mtime -30 2>/dev/null | while IFS= read -r f; do
+    awk -v home="$HOME" '/<entry key="/{k=$0; sub(/.*<entry key="/, "", k); sub(/".*/, "", k); gsub(/\$USER_HOME\$/, home, k)
+        gsub(/&quot;/, "\"", k); gsub(/&apos;/, "\047", k); gsub(/&lt;/, "<", k); gsub(/&gt;/, ">", k); gsub(/&amp;/, "\\&", k)}
+      /opened="true"/ && k != "" {sub(/\/$/, "", k); print k "\tJetBrains IDE"; k=""}' "$f"
+  done >>"$TMP/editors"
 }
 
 unlanded_commits() { # commits on no remote whose change is not on the default branch either (rebase merges rewrite SHAs)
-  local base; base=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)
-  git -C "$1" rev-list HEAD --not --remotes 2>/dev/null >"$TMP/unpushed"
+  local base b
+  git -C "$1" rev-list HEAD --not --remotes >"$TMP/unpushed" 2>/dev/null || { echo "unknown (git rev-list failed)"; return 0; }
   [ -s "$TMP/unpushed" ] || return 0
-  git -C "$1" cherry "$base" HEAD 2>/dev/null | awk '/^\+/{print $2}' | grep -Fxf "$TMP/unpushed"
+  base=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD)
+  for b in origin/main origin/master; do [ -n "$base" ] && break; git -C "$1" rev-parse -q --verify "$b" >/dev/null && base=$b; done
+  # Without a default branch to compare with, every unpushed commit counts: never guess it landed.
+  if [ -z "$base" ] || ! git -C "$1" cherry "$base" HEAD >"$TMP/cherry" 2>/dev/null; then cat "$TMP/unpushed"; return 0; fi
+  awk '/^\+/{print $2}' "$TMP/cherry" | grep -Fxf "$TMP/unpushed"
 }
 
 precious_ignored() { # precious_ignored <worktree> <main checkout>: ignored paths that are not build output and differ from main
@@ -37,7 +72,8 @@ pr_list() { # pr_list <repo dir>: caches the author's PRs for the repo; non-zero
 
 tidy_worktrees() {
   local root repo prs wt branch head line state oid updated user gitdir mtime st extra
-    if ! grep -q "^$$"$'\t' "$TMP/cwd"; then keep "worktrees: could not read process folders (lsof), none removed"; return; fi
+  if ! grep -q "^$$"$'\t' "$TMP/cwd"; then keep "worktrees: could not read process folders (lsof), none removed"; return; fi
+  editor_folders
   for root in "${WORKTREE_ROOTS[@]+"${WORKTREE_ROOTS[@]}"}"; do
     for repo in "$root"/*/; do
       repo=${repo%/}
@@ -49,7 +85,7 @@ tidy_worktrees() {
         [ -d "$wt" ] || continue
         user=$(in_use_by "$wt")
         if [ -n "$user" ]; then keep "$(basename "$wt"): open in $user"; continue; fi
-        st=$(git -C "$wt" --no-optional-locks status --porcelain 2>/dev/null) || { keep "$(basename "$wt"): git status failed"; continue; }
+        st=$(git -C "$wt" -c status.showUntrackedFiles=all --no-optional-locks status --porcelain 2>/dev/null) || { keep "$(basename "$wt"): git status failed"; continue; }
         if [ -n "$st" ]; then keep "$(basename "$wt"): uncommitted changes"; continue; fi
         head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || continue
         if [ -z "$branch" ]; then # detached, e.g. review-* checkouts
@@ -62,7 +98,7 @@ tidy_worktrees() {
           fi
           extra=$(precious_ignored "$wt" "$repo" | head -3 | tr '\n' ' ')
           if [ -n "$extra" ]; then keep "$(basename "$wt"): ignored files not in main checkout: $extra"; continue; fi
-          act worktree 0 "remove worktree $(basename "$wt") (detached, idle ${REVIEW_WORKTREE_MAX_DAYS}d+)" git -C "$repo" worktree remove "$wt"
+          act worktree 0 "remove worktree $(basename "$wt") (detached, idle ${REVIEW_WORKTREE_MAX_DAYS}d+)" git -C "$repo" -c status.showUntrackedFiles=all worktree remove "$wt"
           continue
         fi
         case $branch in main | master | dev | release*) continue ;; esac
@@ -72,6 +108,12 @@ tidy_worktrees() {
         IFS=$'\t' read -r state oid updated <<<"$line"
         case $state in NONE | OPEN) continue ;; esac
         [ $(( NOW - updated )) -ge $((PR_GRACE_H * 3600)) ] || continue
+        # Checked out or committed to after the PR closed (a reused branch name, or new work): keep.
+        gitdir=$(git -C "$wt" rev-parse --absolute-git-dir)
+        # The last reflog entry's time: git gc rewrites the file, so its mtime says nothing.
+        mtime=$(tail -1 "$gitdir/logs/HEAD" 2>/dev/null | awk -F'\t' '{n=split($1, a, " "); print a[n-1]}')
+        case $mtime in '' | *[!0-9]*) mtime=$(stat -f %m "$gitdir/HEAD" 2>/dev/null) ;; esac
+        if [ -n "$mtime" ] && [ "$mtime" -gt "$updated" ]; then keep "$(basename "$wt"): used after its PR closed"; continue; fi
         # Keep commits made after the PR closed that exist nowhere else.
         if [ "$head" != "$oid" ] && ! git -C "$wt" merge-base --is-ancestor "$head" "$oid" 2>/dev/null &&
           [ -n "$(unlanded_commits "$wt")" ]; then
@@ -79,8 +121,10 @@ tidy_worktrees() {
         fi
         extra=$(precious_ignored "$wt" "$repo" | head -3 | tr '\n' ' ')
         if [ -n "$extra" ]; then keep "$(basename "$wt"): ignored files not in main checkout: $extra"; continue; fi
-        act worktree 0 "remove worktree $(basename "$wt") (PR $(tr "[:upper:]" "[:lower:]" <<<"$state"))" git -C "$repo" worktree remove "$wt" || continue
-        if [ "$state" = MERGED ] && ! git -C "$repo" worktree list --porcelain | grep -qx "branch refs/heads/$branch"; then
+        act worktree 0 "remove worktree $(basename "$wt") (PR $(tr "[:upper:]" "[:lower:]" <<<"$state"))" git -C "$repo" -c status.showUntrackedFiles=all worktree remove "$wt" || continue
+        # Only a branch whose tip GitHub has: anything else would lose commits.
+        if [ "$state" = MERGED ] && { [ "$head" = "$oid" ] || git -C "$repo" merge-base --is-ancestor "$head" "$oid" 2>/dev/null; } &&
+          ! git -C "$repo" worktree list --porcelain | grep -qx "branch refs/heads/$branch"; then
           act branch 0 "delete merged branch $branch" git -C "$repo" branch -D "$branch"
         fi
       done <"$TMP/wts"

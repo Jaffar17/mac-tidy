@@ -7,10 +7,10 @@ RUN_EVERY_MIN=60              # full run cadence inside the window
 RUN_WINDOW="12:00-18:00"      # HH:MM-HH:MM, may cross midnight; "" = any time
 RUN_DAYS="Mon-Sun"            # Mon-Fri, Mon,Wed,Fri, ...
 WATCH_EVERY_MIN=5             # how often memory and activity are sampled
-WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts
+WATCH_FREE_PCT=20             # free memory % at which a low-memory run starts, while macOS reports memory pressure
 # macOS counts memory it can swap out as free, so "free %" can read 30%+ while the Mac thrashes. Swap is the real alarm.
 WATCH_SWAP_GB=""              # with memory pressure at warn or worse, this much swap in use (empty = 3/8 of RAM: 6 GB on 16 GB)...
-WATCH_SWAP_GROWTH_MB=512      # ...and still growing this much between samples starts a low-memory run
+WATCH_SWAP_GROWTH_MB=""      # ...and still growing this much (empty = 1/32 of RAM: 512 MB on 16 GB) between samples starts a low-memory run
                               # (macOS gives swap back slowly, so a high but flat level alone isn't an emergency)
 WATCH_COOLDOWN_MIN=15         # gap between low-memory runs
 DIGEST_AT="18:05"             # daily summary notification; "" = off
@@ -25,24 +25,24 @@ ACTIVE_WINDOW_MIN=30          # an app focused this recently is active
 IDLE_CPU_PCT=1                # average CPU below this between samples = idle
 
 # Processes and apps
-BG_CLEAN_MIN_MB=300           # background process size worth stopping
+BG_CLEAN_MIN_MB=""            # background process size worth stopping (empty = 1/50 of RAM: 327 MB on 16 GB)
 BG_IDLE_MIN=60                # idle this long before a background process is stopped
 # Build daemons that detach and restart on demand (matched on the program or, for java/python/node, its main module).
 # Not language servers or dev servers: those belong to a live editor or terminal.
 DEV_DAEMONS='GradleDaemon|GradleWorkerMain|KotlinCompileDaemon|kotlin-daemon|dmypy|nx-daemon|bazel|buck2d|sccache'
 DAEMON_IDLE_MIN=30            # stop a DEV_DAEMONS process idle this long (pantsd has its own PANTSD_* settings)
-DAEMON_MAX=3                  # most of each DEV_DAEMONS kind at once (parallel worktrees start one each); longest idle go first
+DAEMON_MAX=""                 # empty = one per 5 GB of RAM (3 on 16 GB). Most of each DEV_DAEMONS kind at once (parallel worktrees start one each); longest idle go first
 DAEMON_CAP_MIN_IDLE=5         # DAEMON_MAX never stops one used in the last this many minutes
 DAEMON_CHECK_EVERY_MIN=5      # how often dev daemons (pantsd and DEV_DAEMONS) are checked between full runs; 0 = only in full runs
 BG_ORPHAN_ACTION=flag         # flag | stop: other detached processes (nohup jobs, servers) are only flagged by default
 APP_AUTO_QUIT=0               # 1 = quit idle apps (like ⌘Q; apps with unsaved work ask first)
 APP_QUIT_IDLE_H=4             # not used for this long
-APP_QUIT_MIN_MB=500
+APP_QUIT_MIN_MB=""            # and at least this big (empty = 1/32 of RAM: 512 MB on 16 GB)
 APP_NEVER_QUIT='Finder|Terminal|iTerm2|Ghostty|WezTerm|Alacritty|kitty|Warp|Herdr|Claude|Google Chrome|Safari|Firefox|Arc|Brave Browser|Microsoft Edge|Slack|Visual Studio Code|Code|Cursor|Windsurf|Zed|Xcode|PyCharm|GoLand|WebStorm|IntelliJ IDEA|DataGrip|Rider|CLion|Android Studio|zoom.us|Microsoft Teams|Docker|Docker Desktop|OrbStack|Rancher Desktop|Podman Desktop|1Password|Mail|Calendar|Messages|Notes|System Settings|Tailscale|Tunnelblick|Viscosity|WireGuard|GlobalProtect|Cisco Secure Client|NordVPN|ExpressVPN|Proton VPN|Little Snitch|LuLu|UTM|Parallels Desktop|VMware Fusion|VirtualBox|Simulator|LM Studio|Ollama|OBS|Postman|Insomnia|Bruno|TablePlus|DBeaver|Sequel Ace|Beekeeper Studio|Sublime Text|Nova|BBEdit|Obsidian|Spotify|Music|Podcasts|QuickTime Player|Screen Sharing|Microsoft Remote Desktop|Windows App|Figma|Keynote|Pages|Numbers|Microsoft Word|Microsoft Excel|Microsoft PowerPoint|Microsoft Outlook|Discord|WhatsApp|Telegram|Signal|Linear|Notion'
-FLAG_APP_MB=2048              # flag an app (all its processes) above this
-FLAG_PROC_MB=1024             # flag a single process above this
+FLAG_APP_MB=""                # flag an app (all its processes) above this (empty = 1/8 of RAM, at most 8 GB: 2 GB on 16 GB)
+FLAG_PROC_MB=""               # flag a single process above this (empty = 1/16 of RAM, at most 4 GB: 1 GB on 16 GB)
 # Warning zone: heavy things are flagged, including ones in use, well before the Mac stalls. Any of these starts it:
-FLAG_ACTIVE_FREE_PCT=30       # free memory at or below this %
+FLAG_ACTIVE_FREE_PCT=30       # free memory at or below this %, while macOS reports memory pressure
 FLAG_SWAP_GB=""               # swap at or above this; empty = half the Mac's RAM (a 16 GB Mac froze at 14-16 GB)
                               # ...or swap growing WATCH_SWAP_GROWTH_MB in WATCH_EVERY_MIN with pressure at warn
 FLAG_REPEAT_H=3               # don't notify about the same thing more often
@@ -50,11 +50,11 @@ FLAG_REPEAT_H=3               # don't notify about the same thing more often
 PROTECT_PROCESSES='hc|hc-.*|herdr.*|tmux|screen|mosh-server|ssh|ssh:|sshd|ssh-agent|autossh|gpg-agent|colima|limactl|vfkit|krunkit|gvproxy|qemu-system-.*|com\.docker\..*|docker|dockerd|containerd|orbstack|OrbStack Helper|podman|Tailscale|tailscaled|launchd|mac-tidy\.sh|bash|zsh|sh|fish|login'
 PANTSD_IDLE_MIN=30
 PANTSD_IDLE_MIN_WATCH=10
-PANTSD_MAX=3                  # never more pantsd than this (each can hold 2-5 GB); the longest idle go first
-PANTSD_MAX_WATCH=2            # the same limit during a low-memory run
+PANTSD_MAX=""                 # never more pantsd than this (each can hold 2-5 GB; empty = one per 5 GB of RAM, 3 on 16 GB); the longest idle go first
+PANTSD_MAX_WATCH=""           # the same limit during a low-memory run (empty = 2/3 of PANTSD_MAX)
 PANTSD_CAP_MIN_IDLE=5         # the limit never stops a pantsd used in the last this many minutes
 EMERGENCY_STOP_BUSY=1         # when the Mac is about to stall, stop running pantsd (newest first) beyond PANTSD_MAX_EMERGENCY
-PANTSD_MAX_EMERGENCY=2        # their checks fail and need a rerun; 0 = never stop a busy pantsd
+PANTSD_MAX_EMERGENCY=""       # their checks fail and need a rerun; 0 = never stop a busy pantsd (empty = PANTSD_MAX_WATCH)
 EMERGENCY_SWAP_GB=""          # swap level that, still rising, counts as about to stall; empty = three quarters of RAM
 EMERGENCY_COOLDOWN_MIN=2      # minutes between emergency runs
 PANTS_ORPHAN_MAX_H=2
@@ -72,14 +72,15 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"
 GATE=0                        # 1 = the Claude Code gate: sessions wait for memory before heavy commands (install.sh asks)
 CLAUDE_TERMINAL=auto          # where "Close with Claude" opens Claude: auto (herdr, else iTerm, else Terminal), herdr, iterm, terminal, none (copy the prompt)
 CLAUDE_CWD="$HOME"            # the folder that Claude session starts in
-GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless memory pressure is critical
+GATE_MAX_JOBS=""              # heavy jobs at once (empty = one per 8 GB of RAM, at most a quarter of the CPUs: 2 on 16 GB); one may always run unless memory pressure is critical
 GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
 GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
 # Calls that only print or stop something, removed before matching: ./gradlew --stop frees memory.
-GATE_LIGHT='(gradlew?|mvnw?|sbt|tox|nox|xcodebuild|rspec|phpunit|ctest|cargo|bazel|bazelisk|swift|dotnet)[[:space:]]+(-v|-h|--version|-version|--help|--stop|--status|-list)([[:space:]]|$)'
+GATE_LIGHT='(gradlew?|mvnw?|sbt|tox|nox|xcodebuild|rspec|phpunit|ctest|cargo|bazel|bazelisk|swift|dotnet|pytest|py\.test|jest|vitest)[[:space:]]+(-v|-h|-V|--version|-version|--help|--stop|--status|-list|--collect-only|--co)([[:space:]]|$)'
 GATE_EXTRA=''                  # more heavy programs for the gate, as a regex of command names: 'mytool|other-build'
+GATE_JOB_MAX_MIN=60            # a test run or build older than this (a dev server, an attached compose up) no longer counts as a job
 GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
-GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|bundle[[:space:]]+exec[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest|cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|run|check|clippy|bench|nextest)|gradlew?|mvnw?|(bazel|bazelisk)[[:space:]]+(build|test|run|coverage)|buck2[[:space:]]+(build|test|run)|sbt|rspec|(rake|rails)[[:space:]]+(test|spec)[A-Za-z0-9_:.-]*|swift[[:space:]]+(build|test)|dotnet[[:space:]]+(build|test|run)|xcodebuild|mix[[:space:]]+(test|compile)|phpunit|tox|nox|ctest)([[:space:]]|$|[;&|)\'"])'
+GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|bundle[[:space:]]+exec[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+([A-Za-z0-9_.-]*[-_.:])?test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+-[^[:space:];&|]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?)*([[:space:]]+workspace[[:space:]]+[^[:space:];&|]+)?[[:space:]]+(run[[:space:]]+)?test(:[A-Za-z0-9_.:-]*)?|jest|vitest|cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|run|check|clippy|bench|nextest)|gradlew?|mvnw?|(bazel|bazelisk)[[:space:]]+(build|test|run|coverage)|buck2[[:space:]]+(build|test|run)|sbt|rspec|(rake|rails)[[:space:]]+(test|spec)[A-Za-z0-9_:.-]*|swift[[:space:]]+(build|test)|dotnet[[:space:]]+(build|test|run)|xcodebuild|mix[[:space:]]+(test|compile)|phpunit|tox|nox|ctest)([[:space:]]|$|[;&|)\'"])'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
 COLIMA_CPU=""                 # set both to enforce a Colima cap
 COLIMA_MEMORY=""              # GiB
@@ -112,7 +113,7 @@ fi
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120 GATE_JOB_MAX_MIN:60; do
   _n=${v%%:*}
   case ${!_n} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
@@ -121,7 +122,22 @@ for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:
 done
 case $DAEMON_CHECK_EVERY_MIN in '' | *[!0-9]*) DAEMON_CHECK_EVERY_MIN=5 ;; esac
 case $WATCH_SWAP_GB in *[!0-9]* | 0) WATCH_SWAP_GB="" ;; esac
-case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=2 ;; esac
+# Sizes and counts left empty scale with the Mac, so the same defaults suit 8 GB and 128 GB.
+RAM_MB=${MAC_TIDY_RAM_MB:-$(( $(sysctl -n hw.memsize) / 1048576 ))}
+_per5=$((RAM_MB / 5120)); [ "$_per5" -lt 1 ] && _per5=1
+_jobs=$((RAM_MB / 8192)); _cpu=$(( ${MAC_TIDY_NCPU:-$(sysctl -n hw.ncpu)} / 4 )); [ "$_cpu" -lt "$_jobs" ] && _jobs=$_cpu; [ "$_jobs" -lt 1 ] && _jobs=1
+scaled() { # scaled <name> <value for this Mac>: an empty setting takes the value, a bad one too (with a warning)
+  case ${!1} in
+    '') printf -v "$1" %s "$2" ;;
+    *[!0-9]* | 0) [ -t 2 ] && echo "mac-tidy: $1 must be a whole number above 0, using $2" >&2; printf -v "$1" %s "$2" ;;
+  esac
+}
+scaled WATCH_SWAP_GROWTH_MB $((RAM_MB / 32)); scaled BG_CLEAN_MIN_MB $((RAM_MB / 50)); scaled APP_QUIT_MIN_MB $((RAM_MB / 32))
+_fa=$((RAM_MB / 8)); [ "$_fa" -gt 8192 ] && _fa=8192; _fp=$((RAM_MB / 16)); [ "$_fp" -gt 4096 ] && _fp=4096
+scaled FLAG_APP_MB "$_fa"; scaled FLAG_PROC_MB "$_fp"
+scaled PANTSD_MAX "$_per5"; scaled DAEMON_MAX "$_per5"; scaled GATE_MAX_JOBS "$_jobs"
+_w=$((PANTSD_MAX * 2 / 3)); [ "$_w" -lt 1 ] && _w=1; scaled PANTSD_MAX_WATCH "$_w"
+case $PANTSD_MAX_EMERGENCY in '' | *[!0-9]*) PANTSD_MAX_EMERGENCY=$PANTSD_MAX_WATCH ;; esac
 [ "$GATE_WAIT_S" -gt 1700 ] && GATE_WAIT_S=1700   # the hook is given 1800 s
 
 STATE=${MAC_TIDY_STATE:-$HOME/.local/state/mac-tidy}
@@ -153,7 +169,15 @@ build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
   stamp="$REPO alerts-links $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
-  command -v swiftc >/dev/null || return 1
+  # An out-of-date app would still answer mac-tidy:// links the old way: it goes, even if no new one can be built.
+  if [ -d "$NOTIFY_APP" ]; then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$NOTIFY_APP" >/dev/null 2>&1
+    rm -rf "$NOTIFY_APP"
+  fi
+  # /usr/bin/swiftc is a stub without the command line tools; a failed build is retried after a day.
+  xcode-select -p >/dev/null 2>&1 && command -v swiftc >/dev/null || return 1
+  [ "$(cat "$NOTIFY_DIR/build-failed" 2>/dev/null)" = "$stamp" ] &&
+    [ $(( $(date +%s) - $(stat -f %m "$NOTIFY_DIR/build-failed" 2>/dev/null || echo 0) )) -lt 86400 ] && return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
   cat >"$NOTIFY_APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -173,7 +197,7 @@ build_notifier() {
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-  with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; return 1; }
+  with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; echo "$stamp" >"$NOTIFY_DIR/build-failed"; return 1; }
   codesign --force -s - "$NOTIFY_APP" >/dev/null 2>&1
   # So the report's mac-tidy:// links reach it.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$NOTIFY_APP" >/dev/null 2>&1
@@ -208,7 +232,10 @@ act() { # act <category> <MB freed> <description> <command...>: runs it unless d
 }
 keep() { KEPT+=("$*"); }
 flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"$'\t'"${5:-}"); } # flag <what> <MB> <state> <hint> [command that closes it]
-quit_cmd() { printf "osascript -e 'quit app \"%s\"'" "$1"; }
+quit_cmd() { # a name with quotes or backslashes is escaped for both AppleScript and the shell
+  case $1 in *[\'\"\\]*) local n=${1//\\/\\\\}; n=${n//\"/\\\"}; printf 'osascript -e %q' "quit app \"$n\"" ;;
+    *) printf "osascript -e 'quit app \"%s\"'" "$1" ;; esac
+}
 kill_gently() { # kill_gently <pid> [command it must still be running]
   local pid=$1 want=${2:-} i now
   if [ -n "$want" ]; then
@@ -241,13 +268,53 @@ etime_s() { # [[dd-]hh:]mm:ss -> seconds
 }
 mem_free_pct() { sysctl -n kern.memorystatus_level; }
 mem_pressure() { sysctl -n kern.memorystatus_vm_pressure_level; } # 1 normal, 2 warn, 4 critical
-ram_mb() { echo $(($(sysctl -n hw.memsize) / 1048576)); }
+ram_mb() { echo "$RAM_MB"; }
 without_heredocs() { # a command without its heredoc bodies, which are text, not commands
-  awk -v q="'" '
-    inh { t=$0; sub(/^\t+/, "", t); if (t == term) inh=0; next }
-    { print; l=$0; gsub(/<<</, "", l)
-      if (match(l, "<<-?[ \t]*[\"" q "]?[A-Za-z_][A-Za-z0-9_]*")) {
-        term=substr(l, RSTART, RLENGTH); sub(/^<<-?[ \t]*/, "", term); gsub("[\"" q "]", "", term); inh=1 } }'
+  # Follows quotes, $( ), backticks and (( )) like bash, so only a real << outside them starts a heredoc.
+  # Stack entries: d = "...", s = $( ) or ( ), b = backtick, a = (( )); sq: 1 = '...', 2 = $'...'.
+  awk -v SQ="'" -v DQ='"' '
+    function top() { return d ? st[d] : "" }
+    function push(m) { st[++d]=m }
+    function pop() { if (d) d-- }
+    nh > ih && !cont { t=$0; if (strip[ih+1]) sub(/^\t+/, "", t); if (t == term[ih+1] && ++ih == nh) nh=ih=0; next }
+    { print; cont=0; n=length($0); i=1
+      while (i <= n) {
+        c=substr($0, i, 1); c2=substr($0, i, 2); m=top()
+        if (sq == 1) { if (c == SQ) sq=0; i++; continue }
+        if (sq == 2) { if (c == "\\") { i+=2; continue } if (c == SQ) sq=0; i++; continue }
+        if (c == "\\") { if (i == n && m != "d") cont=1; i+=2; continue }
+        if (m == "d") {
+          if (c == DQ) pop()
+          else if (substr($0, i, 3) == "$((") { push("a"); push("a"); i+=3; continue }
+          else if (c2 == "$(") { push("s"); i+=2; continue }
+          else if (c == "`") push("b")
+          i++; continue
+        }
+        if (m == "a") { if (c == "(") push("a"); else if (c == ")") pop(); i++; continue }
+        if (c2 == "$" SQ) { sq=2; i+=2; continue }
+        if (c == SQ) { sq=1; i++; continue }
+        if (c == DQ) { push("d"); i++; continue }
+        if (substr($0, i, 3) == "$((" ) { push("a"); push("a"); i+=3; continue }
+        if (c2 == "((") { push("a"); push("a"); i+=2; continue }
+        if (c2 == "$(") { push("s"); i+=2; continue }
+        if (c == "(") { push("s"); i++; continue }
+        if (c == ")") { if (m == "s") pop(); i++; continue }
+        if (c == "`") { if (m == "b") pop(); else push("b"); i++; continue }
+        if (c == "#" && (i == 1 || substr($0, i-1, 1) ~ /[ \t;&|(]/)) break
+        if (substr($0, i, 3) == "<<<") { i+=3; continue }
+        if (c2 != "<<") { i++; continue }
+        i+=2; s=0; w=""
+        if (substr($0, i, 1) == "-") { s=1; i++ }
+        while (substr($0, i, 1) ~ /[ \t]/) i++
+        while (i <= n) {
+          c=substr($0, i, 1)
+          if (c ~ /[ \t;&|<>()]/) break
+          if (c == SQ || c == DQ) { j=index(substr($0, i+1), c); if (!j) j=n-i+1; w=w substr($0, i+1, j-1); i+=j+1; continue }
+          if (c == "\\") { w=w substr($0, i+1, 1); i+=2; continue }
+          w=w c; i++
+        }
+        if (w != "") { nh++; term[nh]=w; strip[nh]=s }
+      } }'
 }
 watch_swap_mb() { if [ -n "$WATCH_SWAP_GB" ]; then echo $((WATCH_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 8)); fi; }
 emergency_swap_mb() { if [ -n "$EMERGENCY_SWAP_GB" ]; then echo $((EMERGENCY_SWAP_GB * 1024)); else echo $(($(ram_mb) * 3 / 4)); fi; }
@@ -256,11 +323,24 @@ swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v)
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
 cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }
+epoch_of() { # epoch_of <file> <default>: the number in it, or the default when missing, empty or damaged
+  local v; v=$(cat "$1" 2>/dev/null); case $v in '' | *[!0-9]*) echo "$2" ;; *) echo "$v" ;; esac
+}
+# A lock older than this, or held by a pid that is no longer mac-tidy, is left over from a crash or reboot.
+lock_stale() { # lock_stale <lock dir> <max age s> <command the holder must be running>
+  local holder; holder=$(cat "$1/pid" 2>/dev/null)
+  local m; m=$(stat -f %m "$1" 2>/dev/null) || return 1   # gone: someone else has just released it
+  [ $(( $(date +%s) - m )) -ge "$2" ] && return 0
+  [ -n "$holder" ] || return 1   # just created; the pid file follows
+  kill -0 "$holder" 2>/dev/null || return 0
+  ps -o command= -p "$holder" 2>/dev/null | grep -q "$3" || return 0
+  return 1
+}
 take_lock() { # take_lock: non-zero when another run holds it
   if [ -d "$STATE/run.lock" ]; then
     local holder; holder=$(cat "$STATE/run.lock/pid" 2>/dev/null)
     [ "$holder" = $$ ] && return 0
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
+    lock_stale "$STATE/run.lock" 7200 mac-tidy || return 1
     rm -rf "$STATE/run.lock"
   fi
   mkdir "$STATE/run.lock" 2>/dev/null || return 1

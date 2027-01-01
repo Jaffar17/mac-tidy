@@ -104,7 +104,7 @@ function render() {
   const withCmd = fl.filter(x => x.cmd);
   window.allCmds = withCmd.map(x => x.cmd).join('\n');
   // Handled by the mac-tidy app: opens Claude in a new terminal tab on that recommendation (CLAUDE_TERMINAL).
-  const claudeLink = i => `mac-tidy://claude?run=${encodeURIComponent(last.ts)}&item=${i}`;
+  const claudeLink = i => `mac-tidy://claude?run=${encodeURIComponent(last.ts)}&item=${i}&t=__TOKEN__`;
   document.getElementById('flags').innerHTML = fl.length ? `<table><thead><tr><th>What</th><th>Memory</th><th>State</th><th>Suggestion</th><th>Command</th></tr></thead><tbody>${fl.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${gb(x.mb)}</td><td>${esc(x.state)}</td><td>${esc(x.hint)}</td><td>${x.cmd ? `<code class="cmd">${esc(x.cmd)}</code><button class="copy" data-i="${i}">Copy</button>` : '<span class="empty">no safe command</span>'}<a class="claude" href="${claudeLink(i)}">Close with Claude</a></td></tr>`).join('')}</tbody></table>
     <div class="actions"><a class="claude big" href="${claudeLink('all')}">Close all with Claude</a>${withCmd.length ? '<button id="copy-all">Copy all commands</button>' : ''}<span class="empty">For a fresh list now: <code class="cmd">mac-tidy.sh close</code> (or <code class="cmd">close --claude</code>)</span></div>` : '<p class="empty">Nothing to close.</p>';
   const copy = (text, btn) => {

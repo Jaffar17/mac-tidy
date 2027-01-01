@@ -37,15 +37,17 @@ final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterD
         }
     }
 
-    // Only a run time and an item number come through the link; the prompt is built from mac-tidy's own
-    // records, so no web page can put words in Claude's mouth this way.
+    // Only a run time, an item number and the report's token come through the link; the prompt is built from
+    // mac-tidy's own records, so no web page can put words in Claude's mouth this way.
     func application(_ application: NSApplication, open urls: [URL]) {
         for u in urls where u.scheme == "mac-tidy" && u.host == "claude" {
             let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let item = q.first { $0.name == "item" }?.value ?? "all"
             let run = q.first { $0.name == "run" }?.value ?? ""
-            guard item == "all" || Int(item) != nil, run.allSatisfy({ $0.isNumber || "-:T+".contains($0) }) else { continue }
-            runRepo(["claude-open", item, run])
+            let token = q.first { $0.name == "t" }?.value ?? ""
+            guard item == "all" || Int(item) != nil, run.allSatisfy({ $0.isNumber || "-:T+".contains($0) }),
+                  !token.isEmpty, token.allSatisfy({ $0.isHexDigit }) else { continue }
+            runRepo(["claude-open", item, run, token])
         }
         exit(0)
     }

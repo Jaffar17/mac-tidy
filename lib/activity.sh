@@ -19,7 +19,7 @@ focused_ago() { # seconds since the app was last in front; empty if never seen
   local t; t=$(awk -F'\t' -v a="$1" '$1==a{print $2}' "$STATE/focus.tsv" 2>/dev/null)
   [ -n "$t" ] && echo $((NOW - t))
 }
-tracking_age() { echo $((NOW - $(cat "$STATE/tracking-since" 2>/dev/null || echo "$NOW"))); }
+tracking_age() { echo $((NOW - $(epoch_of "$STATE/tracking-since" "$NOW"))); }
 
 # sample_cpu <seconds asleep since the last sample>. Updates cpu.tsv from the previous sample.
 # Rows: pid<TAB>start<TAB>cpu s<TAB>sampled at<TAB>idle since; app rows use "app:<name>" and "-".
@@ -66,18 +66,18 @@ sample_all() {
 }
 # Seconds the Mac was asleep (or mac-tidy not running) since the last sample, beyond the normal interval; 0 if none.
 sample_gap() {
-  local last g; last=$(cat "$STATE/last-sample" 2>/dev/null) || { echo 0; return; }
+  local last g; last=$(epoch_of "$STATE/last-sample" ""); [ -n "$last" ] || { echo 0; return; }
   g=$((NOW - last - WATCH_EVERY_MIN * 60))
   if [ "$g" -gt $((WATCH_EVERY_MIN * 60)) ]; then echo "$g"; else echo 0; fi
 }
 # Called every tick: after a gap in ticks, shift "last used" times so sleep doesn't count as not using an app.
 shift_for_sleep() {
-  local last g; last=$(cat "$STATE/last-tick" 2>/dev/null) || { echo "$NOW" >"$STATE/last-tick"; return 0; }
+  local last g; last=$(epoch_of "$STATE/last-tick" ""); [ -n "$last" ] || { echo "$NOW" >"$STATE/last-tick"; return 0; }
   echo "$NOW" >"$STATE/last-tick"
   g=$((NOW - last - 60))
   [ "$g" -gt 300 ] || return 0
   [ -f "$STATE/focus.tsv" ] && awk -F'\t' -v g="$g" '{print $1"\t"$2+g}' "$STATE/focus.tsv" >"$STATE/focus.tsv.new" && mv "$STATE/focus.tsv.new" "$STATE/focus.tsv"
-  [ -f "$STATE/tracking-since" ] && echo $(($(cat "$STATE/tracking-since") + g)) >"$STATE/tracking-since"
+  [ -f "$STATE/tracking-since" ] && echo $(($(epoch_of "$STATE/tracking-since" "$NOW") + g)) >"$STATE/tracking-since"
   return 0
 }
 # idle_s <pid> | idle_s app:<name>: seconds idle; 0 when active or not known yet

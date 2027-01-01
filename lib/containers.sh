@@ -87,9 +87,16 @@ tidy_containers() { # tidy_containers <factor>
       dk ps -aq --filter label=org.testcontainers 2>/dev/null >"$TMP/tcids"
       if [ -s "$TMP/tcids" ]; then
         # shellcheck disable=SC2046
+        # Same protections as other containers; reusable ones (withReuse) are dev databases; running ones follow CONTAINER_ACTION.
         dk inspect $(cat "$TMP/tcids") 2>/dev/null | jq -r --argjson ex $((TESTCONTAINER_EXITED_H * 3600)) --argjson ru $((TESTCONTAINER_RUNNING_H * 3600)) \
-          '.[] | (.Created | sub("\\.[0-9]+";"") | fromdateiso8601) as $c |
-          select((.State.Running|not) and $c < now-$ex or .State.Running and $c < now-$ru) | .Id[0:12]' >"$TMP/tc"
+          --arg prot "^(${PROTECT_CONTAINERS})$" --arg act "$CONTAINER_ACTION" --arg pra "$PROTECT_RESTART_ALWAYS" '
+          def t: sub("\\.[0-9]+";"") | fromdateiso8601? // now;
+          .[] | (.Config.Labels // {}) as $l | (.Name | ltrimstr("/")) as $n
+          | select(($l["mac-tidy.keep"] // "") != "true" and ($l | keys | any(test("reuse|hash")) | not))
+          | select(($prot == "^()$") or ($n | test($prot) | not))
+          | select($pra != "1" or ((.HostConfig.RestartPolicy.Name // "") | IN("always", "unless-stopped") | not))
+          | select(((.State.Running|not) and ((if (.State.FinishedAt // "0001") | startswith("0001") then .Created else .State.FinishedAt end) | t) < now-$ex) or ($act == "stop" and .State.Running and (.Created | t) < now-$ru))
+          | .Id[0:12]' >"$TMP/tc"
         [ -s "$TMP/tc" ] && act testcontainers 0 "remove $(wc -l <"$TMP/tc" | tr -d ' ') stale testcontainers on $name" xargs env DOCKER_HOST="unix://$SOCK" docker rm -f <"$TMP/tc"
       fi
     fi
@@ -115,7 +122,7 @@ tidy_containers() { # tidy_containers <factor>
         act container "$mem" "stop container $cname on $name (idle $((idle / 60)) min, $mem MB; docker start $cname brings it back)" dk stop -t 30 "$id" &&
           running=$((running - 1))
       else
-        local dcmd="docker stop $cname"; [ "$name" = "Docker Desktop" ] || dcmd="DOCKER_HOST=unix://$SOCK docker stop $cname"
+        local dcmd; dcmd="docker stop $(printf %q "$cname")"; [ "$name" = "Docker Desktop" ] || dcmd="DOCKER_HOST=$(printf %q "unix://$SOCK") $dcmd"
         flag "container $cname" "$mem" "idle $((idle / 60)) min on $name" "stop it; docker start $cname brings it back" "$dcmd"
       fi
     done <"$TMP/running"
