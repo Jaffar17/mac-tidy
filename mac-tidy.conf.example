@@ -63,7 +63,7 @@ DOCKER_LOCK_GLOB="/tmp/*docker*.lock"   # while such a lock exists, no container
 # COLIMA_MEMORY=6           # GiB
 
 # ---- Worktrees ----
-WORKTREE_ROOTS=("$HOME/code")   # folders whose repos' worktrees may be removed once their PR is done
+WORKTREE_ROOTS=()                # folders whose repos' worktrees may be removed once their PR is done, e.g. ("$HOME/code"); empty = off
 PR_GRACE_H=24
 
 # Close with Claude (report buttons and mac-tidy.sh close --claude):
@@ -72,6 +72,7 @@ PR_GRACE_H=24
 
 # Claude Code gate: sessions wait for memory before containers, builds and tests (a hook in ~/.claude/settings.json).
 # GATE=0                  # install.sh asks and writes your answer here; change it, then re-run install.sh
+# GATE_JOB_MAX_MIN=60     # a test run or build running longer than this (a dev server, an attached compose up) stops counting
 # GATE_EXTRA=''           # more heavy programs, as a regex of command names: 'mytool|other-build'
 # GATE_MAX_JOBS=2         # heavy jobs at once; one may always run unless memory pressure is critical
 # GATE_WAIT_S=1500        # how long a command waits in the queue before the session is told to keep waiting itself

@@ -40,13 +40,14 @@ for f in mac-tidy.sh install.sh claude-gate.sh lib/*.sh tests/*.sh; do bash -n "
 shellcheck -s bash mac-tidy.sh install.sh claude-gate.sh lib/*.sh   # if you have it
 bash tests/schedule_test.sh
 bash tests/activity_test.sh
+bash tests/safety_test.sh
 ./mac-tidy.sh dry-run                       # read every "done:", "flagged:" and "kept:" line
 ./mac-tidy.sh watch --force --dry-run       # low-memory path
 ./mac-tidy.sh stats; ./mac-tidy.sh config
 plutil -lint launchd/*.plist                 # if you changed the agent
 ```
 
-Logic that picks what to stop gets a fixture case in `tests/activity_test.sh`.
+Logic that picks what to stop gets a fixture case in `tests/activity_test.sh`; anything that could lose work or block sessions (worktrees, containers, locks, the gate queue) gets one in `tests/safety_test.sh`.
 
 `dry-run` changes nothing and works on a copy of mac-tidy's state, so it is safe to run on your real machine. For anything beyond that, point `MAC_TIDY_STATE`, `MAC_TIDY_LOGDIR` and `MAC_TIDY_CONF` at a scratch folder; `MAC_TIDY_NOW` pins the clock. If your change affects what gets removed or killed, show a `dry-run` before and after. To test a real run, use a throwaway repo and worktrees under a temporary `WORKTREE_ROOTS`, not your own work.
 

@@ -36,7 +36,7 @@ mac-tidy's Claude Code gate (`claude-gate.sh`, a `PreToolUse` hook) makes heavy 
 bash "$(dirname "$(readlink ~/.claude/skills/mac-tidy)")/claude-gate.sh" --wait   # returns as soon as there is room
 ```
 
-Then rerun the same command; repeat if it says there is still no room. `claude-gate.sh --jobs` lists the jobs it is waiting on.
+Run it with the Bash tool's longest timeout (600000 ms): it can wait up to 9 minutes, longer than the default 2. Then rerun the same command; repeat if it says there is still no room. `claude-gate.sh --jobs` lists the jobs it is waiting on.
 
 ## Recommendations to close
 

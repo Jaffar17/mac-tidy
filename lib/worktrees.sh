@@ -6,10 +6,14 @@ in_use_by() { # in_use_by <path>: prints "command (pid)" of a live process worki
 }
 
 unlanded_commits() { # commits on no remote whose change is not on the default branch either (rebase merges rewrite SHAs)
-  local base; base=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)
-  git -C "$1" rev-list HEAD --not --remotes 2>/dev/null >"$TMP/unpushed"
+  local base b
+  git -C "$1" rev-list HEAD --not --remotes >"$TMP/unpushed" 2>/dev/null || { echo "unknown (git rev-list failed)"; return 0; }
   [ -s "$TMP/unpushed" ] || return 0
-  git -C "$1" cherry "$base" HEAD 2>/dev/null | awk '/^\+/{print $2}' | grep -Fxf "$TMP/unpushed"
+  base=$(git -C "$1" symbolic-ref -q --short refs/remotes/origin/HEAD)
+  for b in origin/main origin/master; do [ -n "$base" ] && break; git -C "$1" rev-parse -q --verify "$b" >/dev/null && base=$b; done
+  # Without a default branch to compare with, every unpushed commit counts: never guess it landed.
+  if [ -z "$base" ] || ! git -C "$1" cherry "$base" HEAD >"$TMP/cherry" 2>/dev/null; then cat "$TMP/unpushed"; return 0; fi
+  awk '/^\+/{print $2}' "$TMP/cherry" | grep -Fxf "$TMP/unpushed"
 }
 
 precious_ignored() { # precious_ignored <worktree> <main checkout>: ignored paths that are not build output and differ from main
@@ -49,7 +53,7 @@ tidy_worktrees() {
         [ -d "$wt" ] || continue
         user=$(in_use_by "$wt")
         if [ -n "$user" ]; then keep "$(basename "$wt"): open in $user"; continue; fi
-        st=$(git -C "$wt" --no-optional-locks status --porcelain 2>/dev/null) || { keep "$(basename "$wt"): git status failed"; continue; }
+        st=$(git -C "$wt" -c status.showUntrackedFiles=all --no-optional-locks status --porcelain 2>/dev/null) || { keep "$(basename "$wt"): git status failed"; continue; }
         if [ -n "$st" ]; then keep "$(basename "$wt"): uncommitted changes"; continue; fi
         head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || continue
         if [ -z "$branch" ]; then # detached, e.g. review-* checkouts
@@ -62,7 +66,7 @@ tidy_worktrees() {
           fi
           extra=$(precious_ignored "$wt" "$repo" | head -3 | tr '\n' ' ')
           if [ -n "$extra" ]; then keep "$(basename "$wt"): ignored files not in main checkout: $extra"; continue; fi
-          act worktree 0 "remove worktree $(basename "$wt") (detached, idle ${REVIEW_WORKTREE_MAX_DAYS}d+)" git -C "$repo" worktree remove "$wt"
+          act worktree 0 "remove worktree $(basename "$wt") (detached, idle ${REVIEW_WORKTREE_MAX_DAYS}d+)" git -C "$repo" -c status.showUntrackedFiles=all worktree remove "$wt"
           continue
         fi
         case $branch in main | master | dev | release*) continue ;; esac
@@ -72,6 +76,10 @@ tidy_worktrees() {
         IFS=$'\t' read -r state oid updated <<<"$line"
         case $state in NONE | OPEN) continue ;; esac
         [ $(( NOW - updated )) -ge $((PR_GRACE_H * 3600)) ] || continue
+        # Checked out or committed to after the PR closed (a reused branch name, or new work): keep.
+        gitdir=$(git -C "$wt" rev-parse --absolute-git-dir)
+        mtime=$(stat -f %m "$gitdir/logs/HEAD" 2>/dev/null || stat -f %m "$gitdir/HEAD" 2>/dev/null)
+        if [ -n "$mtime" ] && [ "$mtime" -gt "$updated" ]; then keep "$(basename "$wt"): used after its PR closed"; continue; fi
         # Keep commits made after the PR closed that exist nowhere else.
         if [ "$head" != "$oid" ] && ! git -C "$wt" merge-base --is-ancestor "$head" "$oid" 2>/dev/null &&
           [ -n "$(unlanded_commits "$wt")" ]; then
@@ -79,8 +87,10 @@ tidy_worktrees() {
         fi
         extra=$(precious_ignored "$wt" "$repo" | head -3 | tr '\n' ' ')
         if [ -n "$extra" ]; then keep "$(basename "$wt"): ignored files not in main checkout: $extra"; continue; fi
-        act worktree 0 "remove worktree $(basename "$wt") (PR $(tr "[:upper:]" "[:lower:]" <<<"$state"))" git -C "$repo" worktree remove "$wt" || continue
-        if [ "$state" = MERGED ] && ! git -C "$repo" worktree list --porcelain | grep -qx "branch refs/heads/$branch"; then
+        act worktree 0 "remove worktree $(basename "$wt") (PR $(tr "[:upper:]" "[:lower:]" <<<"$state"))" git -C "$repo" -c status.showUntrackedFiles=all worktree remove "$wt" || continue
+        # Only a branch whose tip GitHub has: anything else would lose commits.
+        if [ "$state" = MERGED ] && { [ "$head" = "$oid" ] || git -C "$repo" merge-base --is-ancestor "$head" "$oid" 2>/dev/null; } &&
+          ! git -C "$repo" worktree list --porcelain | grep -qx "branch refs/heads/$branch"; then
           act branch 0 "delete merged branch $branch" git -C "$repo" branch -D "$branch"
         fi
       done <"$TMP/wts"

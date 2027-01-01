@@ -66,7 +66,9 @@ memory_run() {
 daemon_run() {
   take_lock || return 0
   [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-daemons"
-  [ -s "$TMP/procs" ] || snapshot_procs 0
+  # Fresh activity and working folders: stale idle times or a missed Pants client would stop something in use.
+  snapshot_procs 1
+  sample_all
   FREE_BEFORE=$(mem_free_pct)
   tidy_pants "$PANTSD_IDLE_MIN" "$PANTSD_MAX"
   tidy_daemons 1
@@ -76,7 +78,7 @@ daemon_run() {
 }
 daemon_due() {
   [ "$DAEMON_CHECK_EVERY_MIN" -gt 0 ] &&
-    [ $((NOW - $(cat "$STATE/last-daemons" 2>/dev/null || echo 0))) -ge $((DAEMON_CHECK_EVERY_MIN * 60 - 10)) ]
+    [ $((NOW - $(epoch_of "$STATE/last-daemons" 0))) -ge $((DAEMON_CHECK_EVERY_MIN * 60 - 10)) ]
 }
 
 warning_run() {

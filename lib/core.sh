@@ -76,10 +76,11 @@ GATE_MAX_JOBS=2               # heavy jobs at once; one may always run unless me
 GATE_WAIT_S=1500              # how long the hook holds a command in the queue (the hook's timeout is 1800 s)
 GATE_RETRY_WAIT_S=540         # claude-gate.sh --wait: under the 10 min a session's command may run
 # Calls that only print or stop something, removed before matching: ./gradlew --stop frees memory.
-GATE_LIGHT='(gradlew?|mvnw?|sbt|tox|nox|xcodebuild|rspec|phpunit|ctest|cargo|bazel|bazelisk|swift|dotnet)[[:space:]]+(-v|-h|--version|-version|--help|--stop|--status|-list)([[:space:]]|$)'
+GATE_LIGHT='(gradlew?|mvnw?|sbt|tox|nox|xcodebuild|rspec|phpunit|ctest|cargo|bazel|bazelisk|swift|dotnet|pytest|py\.test|jest|vitest)[[:space:]]+(-v|-h|-V|--version|-version|--help|--stop|--status|-list|--collect-only|--co)([[:space:]]|$)'
 GATE_EXTRA=''                  # more heavy programs for the gate, as a regex of command names: 'mytool|other-build'
+GATE_JOB_MAX_MIN=60            # a test run or build older than this (a dev server, an attached compose up) no longer counts as a job
 GATE_HOLD_S=120               # a command let through counts as running for this long, until its processes show
-GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|bundle[[:space:]]+exec[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+[A-Za-z0-9_.-]*test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(run[[:space:]]+)?test[A-Za-z0-9_.:-]*|jest|vitest|cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|run|check|clippy|bench|nextest)|gradlew?|mvnw?|(bazel|bazelisk)[[:space:]]+(build|test|run|coverage)|buck2[[:space:]]+(build|test|run)|sbt|rspec|(rake|rails)[[:space:]]+(test|spec)[A-Za-z0-9_:.-]*|swift[[:space:]]+(build|test)|dotnet[[:space:]]+(build|test|run)|xcodebuild|mix[[:space:]]+(test|compile)|phpunit|tox|nox|ctest)([[:space:]]|$|[;&|)\'"])'
+GATE_HEAVY=$'(^|[;&|(`{]|[[:space:]]-c[[:space:]]+["\'])[[:space:]]*(env[[:space:]]+)?([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[[:space:]]+)?((uv|poetry|pipenv)[[:space:]]+run[[:space:]]+|bundle[[:space:]]+exec[[:space:]]+|npx[[:space:]]+|python[0-9.]*[[:space:]]+-m[[:space:]]+)?([^[:space:];&|]*/)?(docker([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(run|build|((compose|buildx)([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)))|docker-compose([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(up|run|build)|colima[[:space:]]+(start|restart)|(nerdctl|podman)[[:space:]]+(run|build|compose)|pants([[:space:]]+-[^[:space:]]+)*[[:space:]]+(test|check|lint|package|run|fmt|fix|generate-lockfiles|export)|pytest|py\\.test|go[[:space:]]+test|make([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+([A-Za-z0-9_.-]*[-_.:])?test[A-Za-z0-9_.:-]*|(yarn|pnpm|npm)([[:space:]]+-[^[:space:];&|]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?)*([[:space:]]+workspace[[:space:]]+[^[:space:];&|]+)?[[:space:]]+(run[[:space:]]+)?test(:[A-Za-z0-9_.:-]*)?|jest|vitest|cargo([[:space:]]+[+][^[:space:]]+)?[[:space:]]+(build|test|run|check|clippy|bench|nextest)|gradlew?|mvnw?|(bazel|bazelisk)[[:space:]]+(build|test|run|coverage)|buck2[[:space:]]+(build|test|run)|sbt|rspec|(rake|rails)[[:space:]]+(test|spec)[A-Za-z0-9_:.-]*|swift[[:space:]]+(build|test)|dotnet[[:space:]]+(build|test|run)|xcodebuild|mix[[:space:]]+(test|compile)|phpunit|tox|nox|ctest)([[:space:]]|$|[;&|)\'"])'
 RUNTIME_IDLE_FLAG_H=2         # flag a runtime with no containers for this long
 COLIMA_CPU=""                 # set both to enforce a Colima cap
 COLIMA_MEMORY=""              # GiB
@@ -112,7 +113,7 @@ fi
 [ -n "${GUARD_COOLDOWN_MIN:-}" ] && WATCH_COOLDOWN_MIN=$GUARD_COOLDOWN_MIN
 [ -n "${PANTSD_IDLE_MIN_GUARD:-}" ] && PANTSD_IDLE_MIN_WATCH=$PANTSD_IDLE_MIN_GUARD
 
-for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120; do
+for v in RUN_EVERY_MIN:60 WATCH_EVERY_MIN:5 WATCH_SWAP_GROWTH_MB:512 PANTSD_MAX:3 PANTSD_MAX_WATCH:2 PANTSD_CAP_MIN_IDLE:5 DAEMON_IDLE_MIN:30 DAEMON_MAX:3 DAEMON_CAP_MIN_IDLE:5 EMERGENCY_COOLDOWN_MIN:2 GATE_MAX_JOBS:2 GATE_WAIT_S:1500 GATE_RETRY_WAIT_S:540 GATE_HOLD_S:120 GATE_JOB_MAX_MIN:60; do
   _n=${v%%:*}
   case ${!_n} in '' | *[!0-9]* | 0)
     [ -t 2 ] && echo "mac-tidy: $_n must be a whole number above 0, using ${v#*:}" >&2
@@ -153,7 +154,9 @@ build_notifier() {
   local src="$REPO/notifier/main.swift" stamp
   stamp="$REPO alerts-links $(shasum "$src" 2>/dev/null | cut -c1-12)"
   [ -x "$NOTIFY_BIN" ] && [ "$(cat "$NOTIFY_DIR/built" 2>/dev/null)" = "$stamp" ] && return 0
-  command -v swiftc >/dev/null || return 1
+  # /usr/bin/swiftc is a stub without the command line tools; a failed build is not retried until the source changes.
+  xcode-select -p >/dev/null 2>&1 && command -v swiftc >/dev/null || return 1
+  [ "$(cat "$NOTIFY_DIR/build-failed" 2>/dev/null)" = "$stamp" ] && return 1
   mkdir -p "$NOTIFY_DIR"; rm -rf "$NOTIFY_APP"; mkdir -p "$NOTIFY_APP/Contents/MacOS"
   cat >"$NOTIFY_APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -173,7 +176,7 @@ build_notifier() {
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-  with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; return 1; }
+  with_timeout 180 swiftc -O -o "$NOTIFY_BIN" "$src" >>"$LOG" 2>&1 || { rm -rf "$NOTIFY_APP"; echo "$stamp" >"$NOTIFY_DIR/build-failed"; return 1; }
   codesign --force -s - "$NOTIFY_APP" >/dev/null 2>&1
   # So the report's mac-tidy:// links reach it.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$NOTIFY_APP" >/dev/null 2>&1
@@ -208,7 +211,10 @@ act() { # act <category> <MB freed> <description> <command...>: runs it unless d
 }
 keep() { KEPT+=("$*"); }
 flag() { FLAGS+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"${4:-}"$'\t'"${5:-}"); } # flag <what> <MB> <state> <hint> [command that closes it]
-quit_cmd() { printf "osascript -e 'quit app \"%s\"'" "$1"; }
+quit_cmd() { # a name with quotes or backslashes is escaped for both AppleScript and the shell
+  case $1 in *[\'\"\\]*) local n=${1//\\/\\\\}; n=${n//\"/\\\"}; printf 'osascript -e %q' "quit app \"$n\"" ;;
+    *) printf "osascript -e 'quit app \"%s\"'" "$1" ;; esac
+}
 kill_gently() { # kill_gently <pid> [command it must still be running]
   local pid=$1 want=${2:-} i now
   if [ -n "$want" ]; then
@@ -256,11 +262,23 @@ swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | awk '{v=$6; sub(/M$/,"",v)
 mb() { echo $(($1 / 1024)); } # KB -> MB
 
 cleanup() { rm -rf "${TMP:-/nonexistent}"; [ -d "$STATE/run.lock" ] && [ "$(cat "$STATE/run.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$STATE/run.lock"; return 0; }
+epoch_of() { # epoch_of <file> <default>: the number in it, or the default when missing, empty or damaged
+  local v; v=$(cat "$1" 2>/dev/null); case $v in '' | *[!0-9]*) echo "$2" ;; *) echo "$v" ;; esac
+}
+# A lock older than this, or held by a pid that is no longer mac-tidy, is left over from a crash or reboot.
+lock_stale() { # lock_stale <lock dir> <max age s> <command the holder must be running>
+  local holder; holder=$(cat "$1/pid" 2>/dev/null)
+  [ $(( $(date +%s) - $(stat -f %m "$1" 2>/dev/null || echo 0) )) -ge "$2" ] && return 0
+  [ -n "$holder" ] || return 1   # just created; the pid file follows
+  kill -0 "$holder" 2>/dev/null || return 0
+  ps -o command= -p "$holder" 2>/dev/null | grep -q "$3" || return 0
+  return 1
+}
 take_lock() { # take_lock: non-zero when another run holds it
   if [ -d "$STATE/run.lock" ]; then
     local holder; holder=$(cat "$STATE/run.lock/pid" 2>/dev/null)
     [ "$holder" = $$ ] && return 0
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
+    lock_stale "$STATE/run.lock" 7200 mac-tidy || return 1
     rm -rf "$STATE/run.lock"
   fi
   mkdir "$STATE/run.lock" 2>/dev/null || return 1

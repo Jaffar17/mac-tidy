@@ -3,10 +3,11 @@
 
 FREE_BEFORE=0
 
-prune_runs() { # drop records older than HISTORY_DAYS; checks only the first line, so it costs nothing most runs
+prune_runs() { # drop records older than HISTORY_DAYS, and lines cut short by a crash; checks the ends, so it costs nothing most runs
   local first; first=$(head -1 "$RUNS" 2>/dev/null | jq -r '.epoch // empty' 2>/dev/null)
-  [ -n "$first" ] && [ "$first" -lt $((NOW - HISTORY_DAYS * 86400)) ] || return 0
-  jq -c --argjson s $((NOW - HISTORY_DAYS * 86400)) 'select(.epoch >= $s)' "$RUNS" >"$RUNS.new" 2>/dev/null && mv "$RUNS.new" "$RUNS"
+  { [ -n "$first" ] && [ "$first" -lt $((NOW - HISTORY_DAYS * 86400)) ]; } ||
+    { [ -s "$RUNS" ] && { [ -z "$first" ] || ! tail -1 "$RUNS" | jq -e . >/dev/null 2>&1; }; } || return 0
+  jq -cR --argjson s $((NOW - HISTORY_DAYS * 86400)) 'fromjson? | select(.epoch >= $s)' "$RUNS" >"$RUNS.new" 2>/dev/null && mv "$RUNS.new" "$RUNS"
 }
 record_run() {
   local free_after freed
@@ -57,7 +58,7 @@ summary() { # prints the run and sends at most one notification
   elif [ "$n" -gt 0 ] && [ -n "$top" ]; then notify "$title: freed ~${FREED_MB} MB" "Still heavy: $top"
   elif [ "$n" -gt 0 ]; then notify "$title" "Freed ~${FREED_MB} MB ($n actions). Free memory now $(mem_free_pct)%."
   elif [ "$level" -ge 2 ] && [ -n "$top" ] && { [ "$count" -gt 0 ] ||
-      [ $((NOW - $(cat "$STATE/last-alarm" 2>/dev/null || echo 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }; then
+      [ $((NOW - $(epoch_of "$STATE/last-alarm" 0))) -ge $((WATCH_COOLDOWN_MIN * 60)) ]; }; then
     [ "$DRY" = 1 ] || echo "$NOW" >"$STATE/last-alarm"; notify "$title: nothing it can free" "Heaviest: $top"
   elif [ "$count" -gt 0 ]; then notify "$title: needs you" "Heaviest: $top"; fi
   return 0
@@ -122,18 +123,24 @@ digest() {
   since=$(since_epoch today)
   msg=$(jq -s -r --argjson s "$since" 'def full: (map(select(.trigger != "daemons" and .trigger != "pants")) | last) // last;
     [.[] | select(.epoch >= $s)] |
+    if ([.[].done[]] | length) == 0 and ((full.flagged // []) | length) == 0 then empty else
     "\([.[].freed_mb] | add // 0) MB freed in \(length) runs · \([.[].done[] | select(.cat=="pantsd" or .cat=="process")] | length) processes, \([.[].done[] | select(.cat=="app")] | length) apps, \([.[].done[] | select(.cat=="container")] | length) containers stopped · \([.[].done[] | select(.cat=="worktree")] | length) worktrees removed" +
-    (if length > 0 and (full.flagged | length) > 0 then " · \(full.flagged | length) need you" else "" end)' "$RUNS" 2>/dev/null)
+    (if length > 0 and (full.flagged | length) > 0 then " · \(full.flagged | length) need you" else "" end) end' "$RUNS" 2>/dev/null)
   [ -n "$msg" ] && notify "mac-tidy today" "$msg"
   date -r "$NOW" +%F >"$STATE/last-digest"
 }
 
+# A secret only the report knows, so another web page can't open Claude sessions through mac-tidy:// links.
+report_token() {
+  [ -s "$STATE/report-token" ] || { od -An -N12 -tx1 /dev/urandom | tr -d ' \n' >"$STATE/report-token"; chmod 600 "$STATE/report-token"; }
+  cat "$STATE/report-token"
+}
 report() { # writes an HTML dashboard of the last 30 days and opens it
   local out="$LOGDIR/report.html" data
   data="$TMP/report-data.json"
   { [ -f "$RUNS" ] && jq -s --argjson s $((NOW - 30 * 86400)) '[.[] | select(.epoch >= $s)]' "$RUNS" || echo '[]'; } |
     sed 's#<#\\u003c#g' >"$data"
-  awk -v f="$data" '/__DATA__/ {while ((getline l < f) > 0) print l; next} {print}' "$REPO/report/template.html" >"$out"
+  awk -v f="$data" -v t="$(report_token)" '/__DATA__/ {while ((getline l < f) > 0) print l; next} {gsub(/__TOKEN__/, t); print}' "$REPO/report/template.html" >"$out"
   echo "$out"
   [ "${1:-}" = --no-open ] || open "$out"
 }
@@ -191,7 +198,9 @@ close_cmd() { # close | close <n>... | close all | close --claude | close --copy
       if command -v claude >/dev/null; then cd "$CLAUDE_CWD" 2>/dev/null; exec claude "$(claude_prompt)"; fi
       claude_prompt | pbcopy; echo "Claude Code isn't on PATH; the recommendations are on the clipboard to paste into a session." ;;
     run)
-      [ "${picks[0]}" = all ] && picks=($(seq 1 "$(wc -l <"$f")"))
+      # "all" leaves out what you are using; pick those by number if you mean it.
+      [ "${picks[0]}" = all ] && picks=($(awk -F'\t' '$3 !~ /^in use/ {print NR}' "$f"))
+      [ ${#picks[@]} -gt 0 ] || { echo "Everything listed is in use; pick by number to close one."; return 0; }
       for n in "${picks[@]}"; do
         line=$(sed -n "${n}p" "$f"); [ -n "$line" ] || { echo "no item $n"; continue; }
         echo "$n. $(cut -f1 <<<"$line"):  $(cut -f5 <<<"$line")"
@@ -212,13 +221,18 @@ close_cmd() { # close | close <n>... | close all | close --claude | close --copy
 # ---------- Close with Claude (the report's buttons) ----------
 # claude-open <item|all> [run time]: a Claude session in a new terminal tab, on one recommendation of that run
 # (the latest when not given) or all of them.
-claude_open() {
-  local item=${1:-all} run=${2:-} d=$STATE/claude-open key last
+claude_open() { # claude_open <item|all> [run time] [token]: the token is required when a link calls it
+  local item=${1:-all} run=${2:-} token=${3-none} d=$STATE/claude-open key last p
   mkdir -p "$d"
-  # macOS can deliver one click twice: open one session per click.
+  if [ "$token" != none ] && [ "$token" != "$(report_token)" ]; then log "ignored a mac-tidy:// link without the report's token"; return 1; fi
+  # macOS can deliver one click twice: open one session per click, and at most 3 a minute whatever the links say.
   key="$item|$run"; last=$(cat "$d/last" 2>/dev/null)
-  [ "${last#*|}" = "$key" ] && [ $((NOW - ${last%%|*})) -lt 60 ] && return 0
-  echo "$NOW|$key" >"$d/last"
+  local lt=${last%%|*}; case $lt in '' | *[!0-9]*) lt=0 ;; esac
+  [ "${last#*|}" = "$key" ] && [ $((NOW - lt)) -lt 60 ] && return 0
+  [ "$(awk -v n="$NOW" '$1 > n - 60' "$d/opened" 2>/dev/null | wc -l)" -ge 3 ] && { log "Close with Claude: more than 3 sessions in a minute, ignored"; return 1; }
+  echo "$NOW|$key" >"$d/last"; echo "$NOW" >>"$d/opened"
+  find "$d" -name 'prompt-*.txt' -mtime +1 -delete 2>/dev/null
+  p=$d/prompt-$NOW-$$.txt
   jq -r --arg ts "$run" --arg it "$item" -s '
     (if $ts == "" then (map(select(.trigger != "daemons" and .trigger != "pants")) | last) else (map(select(.ts == $ts)) | last) end) // empty | .flagged | to_entries[]
     | select($it == "all" or (.key | tostring) == $it) | .value | [.name, (.mb | tostring), .state, .hint, (.cmd // "")] | @tsv' "$RUNS" >"$d/items.tsv"
@@ -229,8 +243,9 @@ claude_open() {
     echo
     echo "This list is from mac-tidy's run at ${run:-its latest run}; check that each thing is still running before you act."
     echo "The sizes are real memory footprint, including memory macOS has compressed or swapped out; ps RSS and Activity Monitor's Real Memory show less for the same process, so don't judge a process small by them."
-  } >"$d/prompt.txt"
-  open_claude "$d/prompt.txt"
+    echo "PIDs in kill commands are from that run and may have been reused since: before killing one, check with ps -o pid,lstart,command that it is still the program named in its item."
+  } >"$p"
+  open_claude "$p"
 }
 open_claude() { # open_claude <prompt file>: a new terminal tab running claude with that prompt
   local f=$1 term=$CLAUDE_TERMINAL cwd=$CLAUDE_CWD launch

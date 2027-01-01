@@ -20,10 +20,12 @@ tidy_pants() { # tidy_pants <idle minutes> <most pantsd to keep> [most to keep e
   while IFS='|' read -r pid et rss cmd; do
     root=${cmd#pantsd [}; root=${root%]*}; root=${root%"${root##*[![:space:]]}"}
     age=$(etime_s "$et")
-    if [ ! -d "$root" ]; then
-      act pantsd "$(mb "$rss")" "stop pantsd $pid (worktree gone: $(basename "$root"), $(mb "$rss") MB)" kill_gently "$pid"
+    # Gone only when its parent folder can be read and it is missing there, never a folder macOS keeps from us.
+    if [ ! -e "$root" ] && [ -r "$(dirname "$root")" ] && [ -x "$(dirname "$root")" ] && ! pgrep -qP "$pid"; then
+      act pantsd "$(mb "$rss")" "stop pantsd $pid (worktree gone: $(basename "$root"), $(mb "$rss") MB)" kill_gently "$pid" "pantsd ["
       continue
     fi
+    [ -d "$root" ] || { keep "pantsd $(basename "$root"): can't read its folder, left alone"; continue; }
     # Busy: a child process (tests, tools), a Pants client in this buildroot, or a request still open in the log.
     busy=$(awk -F'\t' -v r="$root" -v me="$pid" "\$2==me || (\$1!=me && ($PANTS_CLIENT) && (\$5==r || index(\$5, r\"/\")==1))" "$TMP/procs" | head -1)
     if [ -n "$busy" ]; then
@@ -149,6 +151,8 @@ tidy_daemons() { # tidy_daemons <factor>
   : >"$TMP/daemons"
   while IFS='|' read -r pid rss kind grp cmd dn; do
     [ "$kind" = daemon ] || continue
+    # Hosting work (a test JVM, an app started by bootRun): busy, whatever its own CPU says.
+    if pgrep -qP "$pid"; then keep "$dn $pid: running something"; continue; fi
     idle=$(idle_s "$pid")
     if [ "$idle" -ge "$min_idle" ]; then
       act process "$(mb "$rss")" "stop $dn $pid (idle $((idle / 60)) min, $(mb "$rss") MB)" kill_gently "$pid" "$cmd"
@@ -241,6 +245,9 @@ flag_heavy() {
       if [ "$idlen" -ge "$n" ]; then state="idle"; elif [ "$idlen" -gt 0 ]; then state="$idlen of $n idle"; else state="in use"; fi
       # Only detached processes get a kill command; ones in a terminal are yours to close there.
       hint=$(awk -F'\t' -v g="$grp" -v me="$ME" -v now="$NOW" -v min=$((BG_IDLE_MIN * 60)) 'FILENAME==ARGV[1]{if ($5!="" && now-$5>=min) i[$1]=1; next} $10==g && $7==me && $8=="??" && $2==1 && ($1 in i){c++; if (c<=8) printf "%s ", $1} END{if (c>8) printf "... (%d in all)", c}' "$STATE/cpu.tsv" "$TMP/procs")
+      # Never a kill command for protected processes or ones launchd restarts.
+      [[ $grp =~ ^(${PROTECT_PROCESSES})$ ]] && hint=""
+      [ -n "$hint" ] && [ -s "$TMP/launchd-pids" ] && hint=$(tr ' ' '\n' <<<"${hint%% ...*}" | grep . | grep -vxFf "$TMP/launchd-pids" | tr '\n' ' ')
       if [ -n "$hint" ]; then fcmd="kill ${hint%% ...*}"; fcmd=${fcmd% }; hint="stop the idle detached ones"
       elif [ "$idlen" -gt 0 ]; then hint="close the idle ones in their terminals"
       else hint="in use"; fi
